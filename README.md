@@ -88,7 +88,7 @@ The published files pass the Stage 1 file checks (S1, S2, M1–M5, L1, N1–N12,
 
 ```text
 index.html                 the inspector page + assistant mount
-styles.css                 dark / light dashboard theme and runtime theming
+styles.css                 light-first navy minimal dashboard theme (navy dark via toggle) and runtime theming
 js/app.js                  App.page: state, auditing, probing, exports, dialogs, rendering
 js/audit.js                static audit engine: checks, score, grade, findings, topology
 js/graph.js                SVG topology diagram and Trust Badge builder

@@ -6,7 +6,7 @@
  * share one set of rules.
  */
 import { AgentLensAudit } from "./audit.js";
-import { LensGraph } from "./graph.js";
+import { BADGE_GRADE_COLOURS, LensGraph } from "./graph.js";
 import { LensReport } from "./report.js";
 import {
   COMPLIANT_SAMPLE,
@@ -93,29 +93,25 @@ export class LensPage {
     }
   }
 
-  /** Apply the saved colour theme, if any. */
+  /** Apply the saved colour theme, if any (the clean light theme is the default). */
   applySavedTheme() {
     try {
       const saved = this.doc.defaultView.localStorage.getItem("agentlens-theme");
-      if (saved === "light") {
-        this.doc.documentElement.setAttribute("data-theme", "light");
+      if (saved === "dark" || saved === "light") {
+        this.doc.documentElement.setAttribute("data-theme", saved);
       }
     } catch {
-      // Storage may be unavailable; the dark default is fine.
+      // Storage may be unavailable; the light default is fine.
     }
   }
 
-  /** Switch between the dark and light dashboard. */
+  /** Switch between the light and navy-dark dashboard. */
   toggleTheme() {
     const root = this.doc.documentElement;
-    const light = root.getAttribute("data-theme") === "light";
-    if (light) {
-      root.removeAttribute("data-theme");
-    } else {
-      root.setAttribute("data-theme", "light");
-    }
+    const dark = root.getAttribute("data-theme") === "dark";
+    root.setAttribute("data-theme", dark ? "light" : "dark");
     try {
-      this.doc.defaultView.localStorage.setItem("agentlens-theme", light ? "dark" : "light");
+      this.doc.defaultView.localStorage.setItem("agentlens-theme", dark ? "light" : "dark");
     } catch {
       // Ignore storage failures.
     }
@@ -958,7 +954,8 @@ export class LensPage {
     }
     const ring = this.byId("score-ring");
     if (ring) {
-      const gradeColour = { "A+": "#22c55e", A: "#4ade80", B: "#a3e635", C: "#facc15", D: "#fb923c", F: "#f87171" }[result.grade] || "#94a3b8";
+      // The ring colour comes from theme-aware CSS classes: navy for good grades, muted red for D/F.
+      const gradeKey = { "A+": "aplus", A: "a", B: "b", C: "c", D: "d", F: "f" }[result.grade] || "f";
       ring.setAttribute("viewBox", "0 0 120 120");
       ring.setAttribute("aria-label", `Trust and spec score ${result.score} out of 100, grade ${result.grade}`);
       while (ring.firstChild) ring.removeChild(ring.firstChild);
@@ -971,11 +968,11 @@ export class LensPage {
         for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
         return el;
       };
-      ring.append(mk("circle", { cx: 60, cy: 60, r: radius, fill: "none", stroke: "rgba(148,163,184,0.22)", "stroke-width": 10 }));
-      ring.append(mk("circle", { cx: 60, cy: 60, r: radius, fill: "none", stroke: gradeColour, "stroke-width": 10, "stroke-linecap": "round", "stroke-dasharray": `${dash} ${circumference - dash}`, transform: "rotate(-90 60 60)" }));
-      const scoreText = mk("text", { x: 60, y: 62, "text-anchor": "middle", "font-size": 30, "font-weight": 800, fill: "#f8fafc" });
+      ring.append(mk("circle", { class: "ring-track", cx: 60, cy: 60, r: radius, fill: "none", "stroke-width": 10 }));
+      ring.append(mk("circle", { class: `ring-value grade-${gradeKey}`, cx: 60, cy: 60, r: radius, fill: "none", "stroke-width": 10, "stroke-linecap": "round", "stroke-dasharray": `${dash} ${circumference - dash}`, transform: "rotate(-90 60 60)" }));
+      const scoreText = mk("text", { class: "ring-score", x: 60, y: 62, "text-anchor": "middle", "font-size": 31, "font-weight": 800 });
       scoreText.textContent = String(result.score);
-      const gradeText = mk("text", { x: 60, y: 82, "text-anchor": "middle", "font-size": 13, "font-weight": 700, fill: gradeColour, "letter-spacing": 1.5 });
+      const gradeText = mk("text", { class: `ring-grade grade-${gradeKey}`, x: 60, y: 82, "text-anchor": "middle", "font-size": 12.5, "font-weight": 700, "letter-spacing": 1.2 });
       gradeText.textContent = `GRADE ${result.grade}`;
       ring.append(scoreText, gradeText);
     }
@@ -987,13 +984,14 @@ export class LensPage {
     if (counts) {
       while (counts.firstChild) counts.removeChild(counts.firstChild);
       const items = [
-        ["error", `${result.counts.fail} errors`],
-        ["warning", `${result.counts.warn} warnings`],
-        ["unverified", `${result.counts.unverified} unverified`],
-        ["passed", `${result.counts.pass} passed`],
+        ["error", result.counts.fail, `${result.counts.fail} errors`],
+        ["warning", result.counts.warn, `${result.counts.warn} warnings`],
+        ["unverified", result.counts.unverified, `${result.counts.unverified} unverified`],
+        ["passed", result.counts.pass, `${result.counts.pass} passed`],
       ];
-      for (const [kind, text] of items) {
-        counts.append(h(this.doc, "span", { class: `count-chip count-${kind}` }, text));
+      for (const [kind, count, text] of items) {
+        const zero = count === 0 && kind !== "unverified" && kind !== "passed" ? " count-zero" : "";
+        counts.append(h(this.doc, "span", { class: `count-chip count-${kind}${zero}` }, text));
       }
     }
     const chips = this.byId("transport-chips");
@@ -1097,7 +1095,7 @@ export class LensPage {
     const preview = this.byId("badge-preview");
     if (preview) {
       while (preview.firstChild) preview.removeChild(preview.firstChild);
-      const gradeColour = { "A+": "#22c55e", A: "#4ade80", B: "#a3e635", C: "#facc15", D: "#fb923c", F: "#f87171" }[result.grade] || "#94a3b8";
+      const gradeColour = BADGE_GRADE_COLOURS[result.grade] || "#dce7f3";
       preview.append(
         h(this.doc, "span", { class: "badge-grade", style: `border-color:${gradeColour};color:${gradeColour}` }, result.grade),
         h(this.doc, "span", { class: "badge-text" }, `AgentLens Trust ${result.score}/100`),

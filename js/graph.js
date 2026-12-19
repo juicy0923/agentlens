@@ -8,34 +8,39 @@
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-/** Edge and node colours by kind. */
+/** Edge and node colours by kind: one navy family, with muted red only for
+ *  unresolved nodes and call cycles. CSS custom properties switch the palette
+ *  between the light and the navy dark theme. */
 const KIND_COLOURS = {
-  agent: "#38bdf8",
-  coded: "#c084fc",
-  toolbox: "#93c5fd",
-  action: "#a78bfa",
-  mcp: "#34d399",
-  peer: "#fbbf24",
-  unresolved: "#f87171",
+  agent: "var(--topo-agent, #132b4f)",
+  coded: "var(--topo-coded, #2b5588)",
+  toolbox: "var(--topo-toolbox, #4c74a6)",
+  action: "var(--topo-action, #1e4477)",
+  mcp: "var(--topo-mcp, #3d6494)",
+  peer: "var(--topo-peer, #6b8cb5)",
+  unresolved: "var(--topo-unresolved, #c0392b)",
 };
 
 const EDGE_COLOURS = {
-  delegate: "#38bdf8",
-  action: "#a78bfa",
-  mcp: "#34d399",
-  peer: "#fbbf24",
-  tool: "#94a3b8",
-  unresolved: "#f87171",
+  delegate: "var(--topo-edge-delegate, #132b4f)",
+  action: "var(--topo-edge-action, #1e4477)",
+  mcp: "var(--topo-edge-mcp, #3d6494)",
+  peer: "var(--topo-edge-peer, #6b8cb5)",
+  tool: "var(--topo-edge-tool, #a3aebc)",
+  unresolved: "var(--topo-edge-unresolved, #c0392b)",
 };
 
-/** Grade colours for the Trust Badge. */
-const GRADE_COLOURS = {
-  "A+": "#22c55e",
-  A: "#4ade80",
-  B: "#a3e635",
-  C: "#facc15",
-  D: "#fb923c",
-  F: "#f87171",
+const FALLBACK_COLOUR = "var(--topo-edge-tool, #a3aebc)";
+const UNRESOLVED_COLOUR = "var(--topo-unresolved, #c0392b)";
+
+/** Trust Badge colours on the navy badge surface (white, muted red for D/F). */
+export const BADGE_GRADE_COLOURS = {
+  "A+": "#ffffff",
+  A: "#ffffff",
+  B: "#ffffff",
+  C: "#dce7f3",
+  D: "#f3b7af",
+  F: "#f3b7af",
 };
 
 export class LensGraph {
@@ -64,7 +69,7 @@ export class LensGraph {
     const defs = LensGraph.el("defs");
     for (const [kind, colour] of Object.entries(EDGE_COLOURS)) {
       const marker = LensGraph.el("marker", { id: `lens-arrow-${kind}`, viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "7", markerHeight: "7", orient: "auto-start-reverse" });
-      marker.append(LensGraph.el("path", { d: "M 0 0 L 10 5 L 0 10 z", fill: colour }));
+      marker.append(LensGraph.el("path", { d: "M 0 0 L 10 5 L 0 10 z", style: `fill:${colour}` }));
       defs.append(marker);
     }
     svg.append(defs);
@@ -126,11 +131,11 @@ export class LensGraph {
         const mid = (x1 + x2) / 2;
         d = `M ${x1} ${y1} C ${mid} ${y1}, ${mid} ${y2}, ${x2 - 4} ${y2}`;
       }
-      const colour = isCycle ? "#f87171" : (EDGE_COLOURS[edge.kind] || "#94a3b8");
+      const colour = isCycle ? UNRESOLVED_COLOUR : (EDGE_COLOURS[edge.kind] || FALLBACK_COLOUR);
       const path = LensGraph.el("path", {
         d,
         fill: "none",
-        stroke: colour,
+        style: `stroke:${colour}`,
         "stroke-width": isCycle ? "2.2" : "1.7",
         "stroke-dasharray": isCycle ? "6 5" : "",
         "marker-end": `url(#lens-arrow-${EDGE_COLOURS[edge.kind] ? edge.kind : "tool"})`,
@@ -147,22 +152,22 @@ export class LensGraph {
     for (const node of nodes) {
       const pos = positions.get(node.id);
       if (!pos) continue;
-      const colour = KIND_COLOURS[node.kind] || "#94a3b8";
+      const colour = KIND_COLOURS[node.kind] || FALLBACK_COLOUR;
       const group = LensGraph.el("g", {
-        class: "lens-node",
+        class: `lens-node lens-node-${node.kind}`,
         tabindex: "0",
         role: "button",
         "aria-label": `${node.role}: ${node.label}. ${node.description || ""}`,
         transform: `translate(${pos.x}, ${pos.y})`,
       });
       group.style.cursor = "pointer";
-      group.append(LensGraph.el("rect", { width: LensGraph.NODE_W, height: LensGraph.NODE_H, rx: "10", fill: "rgba(15, 23, 42, 0.92)", stroke: colour, "stroke-width": node.role === "front agent" ? "2.2" : "1.3" }));
-      group.append(LensGraph.el("rect", { width: "5", height: LensGraph.NODE_H - 14, x: "8", y: "7", rx: "2.5", fill: colour }));
-      const role = LensGraph.el("text", { x: "20", y: "19", "font-size": "10", "letter-spacing": "0.8", fill: colour, "font-weight": "700" });
+      group.append(LensGraph.el("rect", { class: "lens-node-box", width: LensGraph.NODE_W, height: LensGraph.NODE_H, rx: "12", style: `stroke:${colour}`, "stroke-width": node.role === "front agent" ? "2.2" : "1.3" }));
+      group.append(LensGraph.el("rect", { class: "lens-node-bar", width: "5", height: LensGraph.NODE_H - 16, x: "9", y: "8", rx: "2.5", style: `fill:${colour}` }));
+      const role = LensGraph.el("text", { class: "lens-node-role", x: "22", y: "19", "font-size": "10", "letter-spacing": "0.8", style: `fill:${colour}`, "font-weight": "700" });
       role.textContent = String(node.role || node.kind).toUpperCase();
-      const label = LensGraph.el("text", { x: "20", y: "38", "font-size": "13.5", fill: "#f8fafc", "font-weight": "600" });
+      const label = LensGraph.el("text", { class: "lens-node-label", x: "22", y: "38", "font-size": "13.5", "font-weight": "600" });
       label.textContent = String(node.label || "");
-      const subtitle = LensGraph.el("text", { x: "20", y: "52", "font-size": "9.5", fill: "#94a3b8" });
+      const subtitle = LensGraph.el("text", { class: "lens-node-sub", x: "22", y: "52", "font-size": "9.5" });
       subtitle.textContent = node.tools ? `${node.tools} tool${node.tools === 1 ? "" : "s"}` : String(node.role || "");
       group.append(role, label, subtitle);
       const title = LensGraph.el("title");
@@ -230,17 +235,17 @@ export class LensGraph {
   static badgeSvg(result) {
     const score = Number.isFinite(result.score) ? result.score : 0;
     const grade = String(result.grade || "F");
-    const colour = GRADE_COLOURS[grade] || "#94a3b8";
+    const colour = BADGE_GRADE_COLOURS[grade] || "#dce7f3";
     const name = LensGraph.escapeXml(String(result.network && result.network.name ? result.network.name : "agent-network").slice(0, 22));
     const label = LensGraph.escapeXml(`AgentLens Trust Score: ${score}/100 (${grade})`);
     return [
       `<svg xmlns="http://www.w3.org/2000/svg" width="270" height="68" viewBox="0 0 270 68" role="img" aria-label="${label}">`,
-      `  <rect x="0.5" y="0.5" width="269" height="67" rx="12" fill="#0b1220" stroke="#1e293b"/>`,
+      `  <rect x="0.5" y="0.5" width="269" height="67" rx="14" fill="#132b4f" stroke="#0b1e3a"/>`,
       `  <circle cx="34" cy="34" r="21" fill="none" stroke="${colour}" stroke-width="4"/>`,
-      `  <text x="34" y="39.5" text-anchor="middle" font-family="system-ui,Segoe UI,sans-serif" font-size="15" font-weight="700" fill="#f8fafc">${grade}</text>`,
-      `  <text x="66" y="28" font-family="system-ui,Segoe UI,sans-serif" font-size="10.5" letter-spacing="1.2" fill="#94a3b8">AGENTLENS TRUST</text>`,
-      `  <text x="66" y="48" font-family="system-ui,Segoe UI,sans-serif" font-size="16" font-weight="700" fill="${colour}">${score}/100</text>`,
-      `  <text x="142" y="48" font-family="system-ui,Segoe UI,sans-serif" font-size="11.5" fill="#cbd5e1">${name}</text>`,
+      `  <text x="34" y="39.5" text-anchor="middle" font-family="system-ui,Segoe UI,sans-serif" font-size="15" font-weight="800" fill="${colour}">${grade}</text>`,
+      `  <text x="66" y="27" font-family="system-ui,Segoe UI,sans-serif" font-size="10" font-weight="600" letter-spacing="1.4" fill="#b8cce4">AGENTLENS TRUST</text>`,
+      `  <text x="66" y="48" font-family="system-ui,Segoe UI,sans-serif" font-size="16" font-weight="800" fill="#ffffff">${score}/100</text>`,
+      `  <text x="142" y="48" font-family="system-ui,Segoe UI,sans-serif" font-size="11.5" fill="#e2eaf4">${name}</text>`,
       `</svg>`,
     ].join("\n");
   }
