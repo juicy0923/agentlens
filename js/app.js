@@ -1277,9 +1277,10 @@ export class LensPage {
     const counts = this.byId("counts");
     if (counts) {
       while (counts.firstChild) counts.removeChild(counts.firstChild);
+      const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
       const items = [
-        ["error", result.counts.fail, `${result.counts.fail} errors`],
-        ["warning", result.counts.warn, `${result.counts.warn} warnings`],
+        ["error", result.counts.fail, plural(result.counts.fail, "error", "errors")],
+        ["warning", result.counts.warn, plural(result.counts.warn, "warning", "warnings")],
         ["unverified", result.counts.unverified, `${result.counts.unverified} unverified`],
         ["passed", result.counts.pass, `${result.counts.pass} passed`],
       ];
