@@ -1,0 +1,1135 @@
+/**
+ * AgentLens page application.
+ *
+ * App.page is the running inspector. The page's own buttons and the assistant's
+ * site actions both call the same methods here, so the dashboard and the agent
+ * share one set of rules.
+ */
+import { AgentLensAudit } from "./audit.js";
+import { LensGraph } from "./graph.js";
+import { LensReport } from "./report.js";
+import {
+  COMPLIANT_SAMPLE,
+  DEMO_TARGETS,
+  FLAWED_SAMPLE,
+  SAMPLE_MANIFEST,
+  SAMPLE_MANIFEST_FLAWED,
+  SAMPLE_TRANSPORT,
+  findTarget,
+} from "./samples.js";
+
+/** Tiny DOM helper: create an element with text, never HTML. */
+function h(doc, tag, attributes = {}, text = null) {
+  const element = doc.createElement(tag);
+  for (const [key, value] of Object.entries(attributes)) {
+    if (value === null || value === undefined || value === false) continue;
+    if (key === "class") element.className = value;
+    else if (key === "dataset") Object.assign(element.dataset, value);
+    else element.setAttribute(key, String(value));
+  }
+  if (text !== null && text !== undefined) {
+    element.textContent = String(text);
+  }
+  return element;
+}
+
+/** The inspector page and its operations. */
+export class LensPage {
+  constructor(doc) {
+    this.doc = doc;
+    this.state = {
+      targetId: "agentlens",
+      busy: false,
+      lastResult: null,
+      lastError: null,
+      exports: [],
+      selectedNode: null,
+      status: "Loading this site's published agent network…",
+      statusKind: "info",
+    };
+  }
+
+  /** Element lookup by id. */
+  byId(id) {
+    return this.doc.getElementById(id);
+  }
+
+  /** Wire the page and run the first audit of this site. */
+  async start() {
+    this.renderTargets();
+    this.wire();
+    this.render();
+    await this.runSelfAudit();
+  }
+
+  /** Attach button listeners. */
+  wire() {
+    const urlForm = this.byId("url-form");
+    if (urlForm) {
+      urlForm.addEventListener("submit", (event) => {
+        event.preventDefault();
+        this.chooseUrl();
+      });
+    }
+    const pasteForm = this.byId("paste-form");
+    if (pasteForm) {
+      pasteForm.addEventListener("submit", (event) => {
+        event.preventDefault();
+        this.choosePaste();
+      });
+    }
+    const md = this.byId("export-md");
+    if (md) md.addEventListener("click", () => this.chooseExport("markdown"));
+    const json = this.byId("export-json");
+    if (json) json.addEventListener("click", () => this.chooseExport("json"));
+    const copy = this.byId("copy-badge");
+    if (copy) copy.addEventListener("click", () => this.copyBadge());
+    const theme = this.byId("theme-toggle");
+    if (theme) {
+      theme.addEventListener("click", () => this.toggleTheme());
+    }
+    for (const chip of this.doc.querySelectorAll(".query-chip")) {
+      chip.addEventListener("click", () => this.prefillChat(chip.dataset.query || chip.textContent));
+    }
+  }
+
+  /** Apply the saved colour theme, if any. */
+  applySavedTheme() {
+    try {
+      const saved = this.doc.defaultView.localStorage.getItem("agentlens-theme");
+      if (saved === "light") {
+        this.doc.documentElement.setAttribute("data-theme", "light");
+      }
+    } catch {
+      // Storage may be unavailable; the dark default is fine.
+    }
+  }
+
+  /** Switch between the dark and light dashboard. */
+  toggleTheme() {
+    const root = this.doc.documentElement;
+    const light = root.getAttribute("data-theme") === "light";
+    if (light) {
+      root.removeAttribute("data-theme");
+    } else {
+      root.setAttribute("data-theme", "light");
+    }
+    try {
+      this.doc.defaultView.localStorage.setItem("agentlens-theme", light ? "dark" : "light");
+    } catch {
+      // Ignore storage failures.
+    }
+  }
+
+  /** Set the inspector's status line. */
+  setStatus(text, kind = "info") {
+    this.state.status = text;
+    this.state.statusKind = kind;
+    const line = this.byId("status-line");
+    if (line) {
+      line.textContent = text;
+      line.dataset.kind = kind;
+    }
+  }
+
+  /** Render the built-in target cards. */
+  renderTargets() {
+    const holder = this.byId("target-cards");
+    if (!holder) return;
+    while (holder.firstChild) holder.removeChild(holder.firstChild);
+    for (const target of DEMO_TARGETS) {
+      const card = h(this.doc, "button", { type: "button", class: "target-card", dataset: { target: target.id } });
+      card.append(
+        h(this.doc, "span", { class: "target-badge" }, target.badge),
+        h(this.doc, "span", { class: "target-label" }, target.label),
+        h(this.doc, "span", { class: "target-desc" }, target.description),
+      );
+      if (target.url) {
+        card.append(h(this.doc, "span", { class: "target-url" }, target.url));
+      }
+      card.addEventListener("click", () => {
+        this.chooseTarget(target.id);
+      });
+      holder.append(card);
+    }
+  }
+
+  /** A visitor picked one of the built-in target cards. */
+  async chooseTarget(id) {
+    if (this.state.busy) return;
+    const target = findTarget(id);
+    if (!target) return;
+    if (target.kind === "url") {
+      const ok = await this.askConfirm({
+        title: "Contact this site?",
+        sentence: "AgentLens will make a read-only GET request to this origin for its agent-manifest.json and network file. Nothing about you is uploaded.",
+        details: {
+          "Target URL": target.url,
+          "Destination origin": this.originOf(target.url),
+          "What is fetched": "agent-manifest.json, then the network file it names",
+          "What is sent": "A plain GET with credentials omitted",
+        },
+        confirm: "Fetch and audit",
+        decline: "Don't contact it",
+      });
+      if (!ok) {
+        this.setStatus("Cancelled: nothing was fetched from " + this.originOf(target.url) + ".", "info");
+        return;
+      }
+      await this.probeRemote(target.url);
+      return;
+    }
+    if (target.kind === "self") {
+      await this.runSelfAudit();
+      return;
+    }
+    this.runBuiltin(id);
+  }
+
+  /** The visitor submitted a URL to probe. */
+  async chooseUrl() {
+    if (this.state.busy) return;
+    const input = this.byId("url-input");
+    const url = input ? input.value.trim() : "";
+    if (!url) {
+      this.setStatus("Enter a site URL first, such as https://example.org/ or a network URL.", "error");
+      return;
+    }
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      this.setStatus("That is not a valid URL. Include https:// at the start.", "error");
+      return;
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      this.setStatus("Only http and https URLs can be probed.", "error");
+      return;
+    }
+    const ok = await this.askConfirm({
+      title: "Contact this site?",
+      sentence: "AgentLens will make a read-only GET request to this origin for its agent-manifest.json and network file. Nothing about you is uploaded.",
+      details: {
+        "Target URL": parsed.href,
+        "Destination origin": parsed.origin,
+        "What is fetched": "agent-manifest.json, then the network file it names",
+        "What is sent": "A plain GET with credentials omitted",
+      },
+      confirm: "Fetch and audit",
+      decline: "Don't contact it",
+    });
+    if (!ok) {
+      this.setStatus("Cancelled: nothing was fetched from " + parsed.origin + ".", "info");
+      return;
+    }
+    await this.probeRemote(parsed.href);
+  }
+
+  /** The visitor submitted pasted network JSON. */
+  async choosePaste() {
+    if (this.state.busy) return;
+    const input = this.byId("paste-input");
+    const text = input ? input.value : "";
+    if (!text.trim()) {
+      this.setStatus("Paste a .network.json document first.", "error");
+      return;
+    }
+    this.auditPasted(text);
+  }
+
+  /** The visitor asked for an export from the dashboard. */
+  async chooseExport(format) {
+    if (this.state.busy) return;
+    if (!this.state.lastResult) {
+      this.setStatus("Audit a network first, then export its report.", "error");
+      return;
+    }
+    const details = this.exportDetails({ format });
+    if (details.refusal) {
+      this.setStatus(details.refusal, "error");
+      return;
+    }
+    const ok = await this.askConfirm({
+      title: "Export this audit report?",
+      sentence: "AgentLens will generate the report below and download it to your device. Nothing is uploaded.",
+      details,
+      confirm: "Generate and download",
+      decline: "Don't export",
+    });
+    if (!ok) {
+      this.setStatus("Cancelled: no report was generated.", "info");
+      return;
+    }
+    const receipt = this.exportReport({ format });
+    if (receipt.ok) {
+      this.setStatus(`Report ready: ${receipt.filename} (${receipt.bytes.toLocaleString()} bytes).`, "ok");
+    } else {
+      this.setStatus(receipt.reason, "error");
+    }
+  }
+
+  /** Copy the Trust Badge SVG for the current audit. */
+  async copyBadge() {
+    if (!this.state.lastResult) {
+      this.setStatus("Audit a network first to get a Trust Badge.", "error");
+      return;
+    }
+    const svg = LensGraph.badgeSvg(this.state.lastResult);
+    let copied = false;
+    try {
+      await this.doc.defaultView.navigator.clipboard.writeText(svg);
+      copied = true;
+    } catch {
+      copied = false;
+    }
+    if (!copied) {
+      const area = this.byId("badge-code");
+      if (area) {
+        area.focus();
+        area.select();
+        try {
+          copied = this.doc.execCommand("copy");
+        } catch {
+          copied = false;
+        }
+      }
+    }
+    this.setStatus(copied ? "Trust Badge SVG copied to the clipboard." : "Could not copy automatically. Select the SVG code and copy it.", copied ? "ok" : "info");
+  }
+
+  /** Put a sample query into the assistant's message box. */
+  prefillChat(query) {
+    const input = this.byId("ns-input");
+    if (!input) {
+      this.setStatus("The assistant is still loading. Scroll to Ask the Assistant in a moment.", "info");
+      return;
+    }
+    input.value = query;
+    input.focus();
+    input.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  /** Origin of a URL, or the raw text when it does not parse. */
+  originOf(url) {
+    try {
+      return new URL(url).origin;
+    } catch {
+      return String(url);
+    }
+  }
+
+  /**
+   * Run the static audit and publish it to the page.
+   *
+   * :param result: The audit result.
+   */
+  publish(result) {
+    this.state.lastResult = result;
+    this.state.lastError = null;
+    this.state.selectedNode = null;
+    const counts = result.counts;
+    this.setStatus(
+      `Audited ${result.source.label}: ${result.score}/100 (${result.grade}) · ${counts.fail} errors, ${counts.warn} warnings, ${counts.unverified} unverified.`,
+      counts.fail ? "error" : "ok",
+    );
+    this.render();
+  }
+
+  /** Audit this site's own published manifest and network (same origin). */
+  async runSelfAudit() {
+    this.state.busy = true;
+    this.setStatus("Auditing this site's published agent network…", "info");
+    try {
+      const base = new URL("./", this.doc.baseURI);
+      const manifestResponse = await fetch(new URL("agent-manifest.json", base), { cache: "no-store", credentials: "omit" });
+      if (!manifestResponse.ok) throw new Error(`agent-manifest.json answered ${manifestResponse.status}`);
+      const manifest = await manifestResponse.json();
+      const entry = Array.isArray(manifest.networks) ? manifest.networks[0] : null;
+      if (!entry || typeof entry.hocon !== "string") throw new Error("The manifest lists no network.");
+      const networkResponse = await fetch(new URL(entry.hocon, base), { cache: "no-store", credentials: "omit" });
+      if (!networkResponse.ok) throw new Error(`${entry.hocon} answered ${networkResponse.status}`);
+      const network = await networkResponse.json();
+      const https = this.doc.location.protocol === "https:" ? true : null;
+      const result = AgentLensAudit.audit({
+        network,
+        manifest,
+        transport: {
+          https,
+          cors: null,
+          note: this.doc.location.protocol === "https:"
+            ? "Same-origin read: CORS was not exercised. Probe this site's public URL to verify cross-origin headers."
+            : "Served over local HTTP: HTTPS and CORS are not verified.",
+        },
+        source: { kind: "self", label: "AgentLens (this site)", url: this.doc.location.href },
+      });
+      this.state.targetId = "agentlens";
+      this.publish(result);
+    } catch (error) {
+      this.state.lastError = String(error && error.message ? error.message : error);
+      this.setStatus(`Could not audit this site's own files: ${this.state.lastError}`, "error");
+      this.render();
+    } finally {
+      this.state.busy = false;
+    }
+  }
+
+  /** Audit one of the built-in samples. */
+  runBuiltin(id) {
+    const friendly = { compliant: "Sample · Compliant network", flawed: "Sample · Flawed network" };
+    const result = AgentLensAudit.audit({
+      network: id === "flawed" ? FLAWED_SAMPLE : COMPLIANT_SAMPLE,
+      manifest: id === "flawed" ? SAMPLE_MANIFEST_FLAWED : SAMPLE_MANIFEST,
+      transport: SAMPLE_TRANSPORT[id],
+      source: { kind: "builtin", label: friendly[id] || id },
+    });
+    this.state.targetId = id;
+    this.publish(result);
+  }
+
+  /** Audit pasted network JSON text. */
+  auditPasted(text) {
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch (error) {
+      this.setStatus(`That is not valid JSON: ${String(error.message || error).slice(0, 120)}`, "error");
+      return { ok: false, reason: "The pasted text is not valid JSON." };
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      this.setStatus("The pasted JSON must be one network object with a tools list.", "error");
+      return { ok: false, reason: "The pasted JSON is not an object." };
+    }
+    // A manifest can travel with the network as { manifest, network }.
+    let network = parsed;
+    let manifest = null;
+    if (typeof parsed.hocon === "string" && typeof parsed.front_man === "string") {
+      manifest = { networks: [parsed] };
+      network = {};
+    } else if (Object.hasOwn(parsed, "manifest") && Object.hasOwn(parsed, "network")) {
+      manifest = typeof parsed.manifest === "object" ? parsed.manifest : null;
+      network = parsed.network;
+    }
+    const result = AgentLensAudit.audit({
+      network,
+      manifest,
+      transport: { https: null, cors: null, note: "Pasted JSON: hosting, HTTPS and CORS were not verified." },
+      source: { kind: "paste", label: "Pasted .network.json" },
+    });
+    this.state.targetId = "paste";
+    this.publish(result);
+    return { ok: true, result };
+  }
+
+  /**
+   * Work out the manifest and network URLs from a site or network URL.
+   *
+   * :param rawUrl: The URL the visitor approved.
+   * :return: { base, networkName, manifestUrl } or throws.
+   */
+  resolveTarget(rawUrl) {
+    const url = new URL(rawUrl);
+    url.hash = "";
+    url.search = "";
+    const segments = url.pathname.split("/").filter(Boolean);
+    let networkName = null;
+    let basePath = url.pathname;
+    if (segments.length && !segments[segments.length - 1].includes(".")) {
+      // A network URL: the last path part is the network name (profile §3.2).
+      networkName = decodeURIComponent(segments[segments.length - 1]);
+      basePath = "/" + segments.slice(0, -1).join("/") + (segments.length > 1 ? "/" : "");
+    } else if (!basePath.endsWith("/")) {
+      basePath = basePath.slice(0, basePath.lastIndexOf("/") + 1);
+    }
+    const base = new URL(basePath, url.origin + "/");
+    return { base: base.href, networkName, manifestUrl: new URL("agent-manifest.json", base).href };
+  }
+
+  /**
+   * Probe a remote site after the visitor approved it: read its manifest and
+   * the network file the manifest names, then audit them.
+   *
+   * :param rawUrl: The approved URL.
+   * :return: { ok, result? | reason }.
+   */
+  async probeRemote(rawUrl) {
+    this.state.busy = true;
+    let target;
+    try {
+      target = this.resolveTarget(rawUrl);
+    } catch (error) {
+      this.state.busy = false;
+      this.setStatus("That URL cannot be parsed.", "error");
+      return { ok: false, reason: "That URL cannot be parsed." };
+    }
+    this.setStatus(`Fetching ${target.manifestUrl} …`, "info");
+    try {
+      let manifestResponse;
+      try {
+        manifestResponse = await fetch(target.manifestUrl, { mode: "cors", credentials: "omit", cache: "no-store" });
+      } catch (error) {
+        throw new Error(`Could not read ${target.manifestUrl}. The target may be offline, or it does not send Access-Control-Allow-Origin (CORS) so a browser on this origin cannot read it. You can still paste its .network.json instead.`);
+      }
+      if (!manifestResponse.ok) {
+        throw new Error(`${target.manifestUrl} answered HTTP ${manifestResponse.status}. Check the URL: it must point at the site folder that holds agent-manifest.json, or at a network URL on that site.`);
+      }
+      let manifest;
+      try {
+        manifest = await manifestResponse.json();
+      } catch {
+        throw new Error(`${target.manifestUrl} did not return JSON.`);
+      }
+      if (typeof manifest !== "object" || manifest === null || !Array.isArray(manifest.networks) || manifest.networks.length === 0) {
+        throw new Error(`${target.manifestUrl} is not an agent manifest: it has no networks list.`);
+      }
+      let entry;
+      if (target.networkName) {
+        entry = manifest.networks.find((item) => item && item.name === target.networkName);
+        if (!entry) {
+          const names = manifest.networks.map((item) => item && item.name).filter(Boolean).join(", ");
+          throw new Error(`The manifest lists no network named "${target.networkName}". It lists: ${names || "(none)"}.`);
+        }
+      } else {
+        entry = manifest.networks[0];
+      }
+      if (!entry || typeof entry.hocon !== "string") {
+        throw new Error("The manifest entry has no hocon location.");
+      }
+      const networkUrl = new URL(entry.hocon, target.manifestUrl).href;
+      this.setStatus(`Fetching ${networkUrl} …`, "info");
+      let networkResponse;
+      try {
+        networkResponse = await fetch(networkUrl, { mode: "cors", credentials: "omit", cache: "no-store" });
+      } catch {
+        throw new Error(`Could not read ${networkUrl}. The target may be offline, or the network file does not allow cross-origin reads (CORS).`);
+      }
+      if (!networkResponse.ok) {
+        throw new Error(`${networkUrl} answered HTTP ${networkResponse.status}.`);
+      }
+      let network;
+      try {
+        network = await networkResponse.json();
+      } catch {
+        throw new Error(`${networkUrl} did not return JSON. Published networks must be resolved JSON, not HOCON with includes.`);
+      }
+      const crossOrigin = new URL(target.manifestUrl).origin !== this.doc.location.origin;
+      const https = new URL(target.manifestUrl).protocol === "https:";
+      const result = AgentLensAudit.audit({
+        network,
+        manifest,
+        transport: {
+          https,
+          cors: crossOrigin ? true : null,
+          note: crossOrigin
+            ? "Cross-origin read from AgentLens succeeded, so other origins can read it."
+            : "Same-origin read: CORS was not exercised by this probe.",
+        },
+        source: { kind: "probe", label: `${new URL(target.manifestUrl).host} · ${entry.name || "network"}`, url: rawUrl },
+      });
+      this.state.targetId = "probe";
+      this.publish(result);
+      this.state.busy = false;
+      return { ok: true, result };
+    } catch (error) {
+      const reason = String(error && error.message ? error.message : error);
+      this.state.lastError = reason;
+      this.setStatus(reason, "error");
+      this.state.busy = false;
+      this.render();
+      return { ok: false, reason };
+    }
+  }
+
+  /**
+   * Readable details for the confirmation dialog of a remote probe.
+   *
+   * :param args: The probe_remote_target arguments.
+   * :return: Details by label, or {refusal}.
+   */
+  probeDetails(args) {
+    const url = typeof args?.url === "string" ? args.url.trim() : "";
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      return { refusal: `"${String(url).slice(0, 80)}" is not a valid URL. Give a full http(s) URL, such as https://example.org/.` };
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return { refusal: "Only http and https URLs can be probed." };
+    }
+    let manifestUrl = "";
+    try {
+      manifestUrl = this.resolveTarget(parsed.href).manifestUrl;
+    } catch {
+      manifestUrl = parsed.origin;
+    }
+    return {
+      "Target URL": parsed.href,
+      "Destination origin": parsed.origin,
+      "Manifest request": manifestUrl,
+      "What is sent": "A plain GET, no credentials, nothing about you",
+    };
+  }
+
+  /**
+   * Readable details for the confirmation dialog of a report export.
+   *
+   * :param args: The export_audit_report arguments.
+   * :return: Details by label, or {refusal}.
+   */
+  exportDetails(args) {
+    const result = this.state.lastResult;
+    if (!result) {
+      return { refusal: "There is no audit to export yet. Audit a network first." };
+    }
+    const format = args && args.format === "json" ? "json" : "markdown";
+    const counts = result.counts;
+    const details = {
+      "Format": format === "json" ? "JSON (.json)" : "Markdown (.md)",
+      "Target": result.source.label,
+      "Score": `${result.score}/100 (grade ${result.grade})`,
+      "Findings": `${counts.fail} errors · ${counts.warn} warnings · ${counts.unverified} unverified`,
+      "Writes": "A report file in your browser's downloads. Nothing is uploaded.",
+    };
+    if (typeof args?.target === "string" && args.target.trim()) {
+      details["Requested target"] = args.target.trim().slice(0, 80);
+    }
+    return details;
+  }
+
+  /**
+   * Export the current audit report: build it, keep it in this tab and start a
+   * download.
+   *
+   * :param args: { format: "markdown" | "json" }.
+   * :return: Receipt {ok, filename, format, bytes, score, grade, target}.
+   */
+  exportReport(args) {
+    const result = this.state.lastResult;
+    if (!result) {
+      return { ok: false, reason: "There is no audit to export yet. Audit a network first." };
+    }
+    const format = args && args.format === "json" ? "json" : "markdown";
+    const text = LensReport.render(result, format);
+    const filename = LensReport.filename(result, format);
+    const at = new Date().toISOString();
+    this.state.exports.unshift({ filename, format, bytes: text.length, at, text });
+    if (this.state.exports.length > 5) {
+      this.state.exports.length = 5;
+    }
+    this.download(filename, text, format === "json" ? "application/json" : "text/markdown");
+    this.renderExports();
+    return {
+      ok: true,
+      filename,
+      format,
+      bytes: text.length,
+      score: result.score,
+      grade: result.grade,
+      target: result.source.label,
+      note: "The report was generated in the browser and a download was started. Nothing was uploaded.",
+    };
+  }
+
+  /** Start a browser download for generated text (browser only). */
+  download(filename, text, mime) {
+    try {
+      const view = this.doc.defaultView;
+      const blob = new view.Blob([text], { type: `${mime};charset=utf-8` });
+      const href = view.URL.createObjectURL(blob);
+      const anchor = this.doc.createElement("a");
+      anchor.href = href;
+      anchor.download = filename;
+      anchor.style.display = "none";
+      this.doc.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+      view.setTimeout(() => view.URL.revokeObjectURL(href), 4000);
+    } catch (error) {
+      // The report is still listed under "Exports" with a Download again button.
+      console.warn("Download could not start", error);
+    }
+  }
+
+  /** Download one of the kept exports again. */
+  downloadKept(index) {
+    const item = this.state.exports[index];
+    if (!item) return;
+    this.download(item.filename, item.text, item.format === "json" ? "application/json" : "text/markdown");
+    this.setStatus(`Downloading ${item.filename} again.`, "ok");
+  }
+
+  // ---------------------------------------------------------------- state for agents
+
+  /**
+   * The state the page's read action returns: targets, current audit, findings
+   * and exports, as plain JSON.
+   *
+   * :return: State snapshot.
+   */
+  getState() {
+    const result = this.state.lastResult;
+    const counts = result ? result.counts : null;
+    return {
+      site: "AgentLens — Open Agentic Web Inspector & Trust Scorer",
+      rulesVersion: AgentLensAudit.VERSION,
+      targets: DEMO_TARGETS.map((target) => ({ id: target.id, label: target.label, kind: target.kind, url: target.url || null })),
+      currentTarget: result ? { label: result.source.label, kind: result.source.kind, url: result.source.url } : null,
+      lastError: this.state.lastError,
+      lastAudit: result
+        ? {
+            score: result.score,
+            grade: result.grade,
+            verdict: result.verdict,
+            auditedAt: result.auditedAt,
+            counts,
+            transport: result.transport,
+            network: {
+              name: result.network.name,
+              description: result.network.description,
+              frontAgent: result.network.frontAgent,
+              agentCount: result.network.agentCount,
+              llmAgentCount: result.network.llmAgentCount,
+              toolCount: result.network.toolCount,
+              actions: result.network.actions,
+              mcp: result.network.mcp,
+              peers: result.network.peers,
+              externalOrigins: result.network.externalOrigins,
+            },
+            issues: result.findings
+              .filter((finding) => finding.status !== "pass")
+              .slice(0, 12)
+              .map((finding) => ({ id: finding.id, severity: finding.severity, category: finding.category, title: finding.title, detail: finding.detail })),
+            passed: result.findings.filter((finding) => finding.status === "pass").map((finding) => `${finding.id} ${finding.title}`),
+            topologySummary: {
+              nodes: result.topology.nodes.length,
+              edges: result.topology.edges.length,
+              cycles: result.topology.cycles,
+              externalOrigins: result.topology.externalOrigins,
+            },
+          }
+        : null,
+      exports: this.state.exports.map((item) => ({ filename: item.filename, format: item.format, bytes: item.bytes, at: item.at })),
+      limits: [
+        "The audit is static: it reads published network data and the manifest, not what a runtime does while it runs.",
+        "Remote probing contacts another origin only after the visitor approves, and needs that origin to allow cross-origin reads (CORS).",
+        "Audits and exports live in this browser tab only. There is no server, no account and no history stored.",
+        "The assistant's actions never run a probe or an export without the visitor's confirmation first.",
+      ],
+      note: "Call website_get_lens_state again in each turn that needs it: the visitor can also change the target on the page.",
+    };
+  }
+
+  // ---------------------------------------------------------------- site actions
+
+  /**
+   * The inspect_agent_network action: static audit of pasted JSON, a built-in
+   * target, or the current audit.
+   *
+   * :param args: { targetId?, networkJson?, focus? }.
+   * :return: { ok, ... } summary. Never throws for bad visitor input.
+   */
+  async inspectNetwork(args = {}) {
+    const focus = typeof args.focus === "string" ? args.focus : "all";
+    const text = typeof args.networkJson === "string" ? args.networkJson.trim() : "";
+    const targetId = typeof args.targetId === "string" ? args.targetId.trim() : "";
+    if (text) {
+      const parsed = this.auditPasted(text);
+      if (!parsed.ok) {
+        return { ok: false, reason: parsed.reason, currentTarget: this.state.lastResult ? this.state.lastResult.source.label : null };
+      }
+      return this.inspectSummary(this.state.lastResult, focus);
+    }
+    if (targetId && targetId !== "current") {
+      const target = findTarget(targetId);
+      if (!target) {
+        return { ok: false, reason: `Unknown target "${targetId.slice(0, 40)}". Open targets: ${DEMO_TARGETS.map((item) => item.id).join(", ")}, or "current".` };
+      }
+      if (target.kind === "url") {
+        return { ok: false, reason: `"${target.label}" is a remote site. Contacting another origin needs the visitor's approval: call website_probe_remote_target with its url, or ask the visitor to paste its .network.json on the page.`, needsApproval: target.url };
+      }
+      if (target.kind === "self") {
+        await this.runSelfAudit();
+        return this.state.lastResult ? this.inspectSummary(this.state.lastResult, focus) : { ok: false, reason: this.state.lastError || "Could not audit this site's files." };
+      }
+      this.runBuiltin(target.id);
+      return this.inspectSummary(this.state.lastResult, focus);
+    }
+    if (!this.state.lastResult) {
+      await this.runSelfAudit();
+    }
+    if (!this.state.lastResult) {
+      return { ok: false, reason: this.state.lastError || "No network has been audited yet." };
+    }
+    return this.inspectSummary(this.state.lastResult, focus);
+  }
+
+  /**
+   * Shape an audit result into the inspect tool's answer.
+   *
+   * :param result: Audit result.
+   * :param focus: "all" or a category id.
+   * :return: Summary object.
+   */
+  inspectSummary(result, focus) {
+    const category = ["structure", "grounding", "transport", "safety", "privacy"].includes(focus) ? focus : null;
+    const findings = result.findings
+      .filter((finding) => (category ? finding.category === category : true))
+      .map((finding) => ({ id: finding.id, category: finding.category, severity: finding.severity, title: finding.title, detail: finding.detail }));
+    return {
+      ok: true,
+      source: result.source,
+      rulesVersion: result.version,
+      auditedAt: result.auditedAt,
+      score: result.score,
+      grade: result.grade,
+      verdict: result.verdict,
+      counts: result.counts,
+      focus: category || "all",
+      findings,
+      network: result.network,
+      topology: {
+        nodes: result.topology.nodes.length,
+        edges: result.topology.edges.length,
+        cycles: result.topology.cycles,
+        externalOrigins: result.topology.externalOrigins,
+      },
+      note: "The page's dashboard and topology diagram were updated to show this audit. Checks marked unverified do not change the score.",
+    };
+  }
+
+  /**
+   * The explain_topology action: nodes, edges, cycles and a plain-language
+   * reading of the current audit's graph.
+   *
+   * :param args: { nodeId? } optional node to focus.
+   * :return: { ok, ... } topology explanation.
+   */
+  explainTopology(args = {}) {
+    const result = this.state.lastResult;
+    if (!result) {
+      return { ok: false, reason: "No audit yet. Inspect a network first so there is a topology to explain." };
+    }
+    const topology = result.topology;
+    const lines = [];
+    lines.push(`${result.network.name} has ${topology.nodes.length} nodes and ${topology.edges.length} edges.`);
+    if (result.network.frontAgent) {
+      lines.push(`The front agent is ${result.network.frontAgent}.`);
+    }
+    const externally = topology.nodes.filter((node) => ["peer", "mcp"].includes(node.kind));
+    if (externally.length) {
+      lines.push(`External calls go to: ${externally.map((node) => node.description || node.label).join("; ")}.`);
+    } else {
+      lines.push("The network calls no external peer or MCP servers.");
+    }
+    if (topology.cycles.length) {
+      lines.push(`Cycles: ${topology.cycles.map((cycle) => cycle.join(" → ")).join(" | ")}.`);
+    } else {
+      lines.push("No call cycles were found.");
+    }
+    const focusId = typeof args.nodeId === "string" ? args.nodeId.trim() : "";
+    const focus = focusId ? topology.nodes.find((node) => node.id === focusId || node.label === focusId) : null;
+    if (focus) {
+      this.state.selectedNode = focus;
+      this.renderNodeDetail();
+      lines.push(`Node ${focus.label} (${focus.role}): ${focus.description || "no description"}`);
+    }
+    return {
+      ok: true,
+      target: result.source.label,
+      frontAgent: result.network.frontAgent,
+      nodes: topology.nodes.map((node) => ({ id: node.id, label: node.label, kind: node.kind, role: node.role, description: node.description, instructions: node.instructions, tools: node.tools })),
+      edges: topology.edges,
+      cycles: topology.cycles,
+      externalOrigins: topology.externalOrigins,
+      reading: lines.join(" "),
+      note: "The diagram on the page highlights this topology. Click any node to see its details.",
+    };
+  }
+
+  /**
+   * The probe_remote_target action: approved remote probe.
+   *
+   * :param args: { url }.
+   * :return: { ok, result summary } or { ok:false, reason }.
+   */
+  async probeTarget(args = {}) {
+    const url = typeof args.url === "string" ? args.url.trim() : "";
+    if (!url) {
+      return { ok: false, reason: "Give the full URL of the site or network to probe, such as https://example.org/." };
+    }
+    const probe = await this.probeRemote(url);
+    if (!probe.ok) {
+      return { ok: false, reason: probe.reason, target: url };
+    }
+    const summary = this.inspectSummary(probe.result, "all");
+    return { ...summary, probedUrl: url };
+  }
+
+  // ---------------------------------------------------------------- confirmation dialogs (page UI)
+
+  /**
+   * Ask the visitor to confirm an action from the page's own buttons or forms.
+   *
+   * :param content: { title, sentence, details, confirm, decline }.
+   * :return: Promise<boolean>.
+   */
+  askConfirm(content) {
+    return new Promise((resolve) => this.openDialog(content, resolve));
+  }
+
+  /** Open a modal confirmation dialog on the page. */
+  openDialog(content, resolve) {
+    const dialog = h(this.doc, "dialog", { class: "lens-review", "aria-labelledby": "lens-review-title" });
+    const heading = h(this.doc, "h2", { id: "lens-review-title", tabindex: "-1" }, content.title);
+    const sentence = h(this.doc, "p", { class: "lens-review-sentence" }, content.sentence);
+    dialog.append(heading, sentence);
+    const entries = Object.entries(content.details || {});
+    if (entries.length) {
+      const list = h(this.doc, "dl", { class: "lens-review-details" });
+      for (const [label, value] of entries) {
+        list.append(h(this.doc, "dt", {}, label), h(this.doc, "dd", {}, value));
+      }
+      dialog.append(list);
+    }
+    const confirmButton = h(this.doc, "button", { type: "button", class: "lens-review-confirm" }, content.confirm || "Continue");
+    confirmButton.addEventListener("click", () => dialog.close("confirm"));
+    const declineButton = h(this.doc, "button", { type: "button", class: "lens-review-decline" }, content.decline || "Cancel");
+    declineButton.addEventListener("click", () => dialog.close("decline"));
+    dialog.append(confirmButton, declineButton);
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      resolve(dialog.returnValue === "confirm");
+    });
+    this.doc.body.append(dialog);
+    dialog.showModal();
+    heading.focus();
+  }
+
+  // ---------------------------------------------------------------- rendering
+
+  /** Render everything from the current state. */
+  render() {
+    const result = this.state.lastResult;
+    const needs = this.doc.querySelectorAll("[data-needs-result]");
+    for (const element of needs) {
+      element.hidden = !result;
+    }
+    const empty = this.byId("empty-state");
+    if (empty) {
+      empty.hidden = Boolean(result);
+    }
+    const line = this.byId("status-line");
+    if (line) {
+      line.textContent = this.state.status;
+      line.dataset.kind = this.state.statusKind;
+    }
+    if (!result) {
+      return;
+    }
+    this.renderScore(result);
+    this.renderFindings(result);
+    this.renderNetwork(result);
+    this.renderTopology(result);
+    this.renderBadge(result);
+    this.renderExports();
+  }
+
+  /** Score ring, grade, verdict and counts. */
+  renderScore(result) {
+    const label = this.byId("target-label");
+    if (label) label.textContent = result.source.label;
+    const meta = this.byId("target-meta");
+    if (meta) {
+      const when = result.auditedAt ? new Date(result.auditedAt).toISOString().replace("T", " ").slice(0, 19) + " UTC" : "";
+      meta.textContent = `Rule set v${result.version} · ${when}${result.source.url ? " · " + result.source.url : ""}`;
+    }
+    const ring = this.byId("score-ring");
+    if (ring) {
+      const gradeColour = { "A+": "#22c55e", A: "#4ade80", B: "#a3e635", C: "#facc15", D: "#fb923c", F: "#f87171" }[result.grade] || "#94a3b8";
+      ring.setAttribute("viewBox", "0 0 120 120");
+      ring.setAttribute("aria-label", `Trust and spec score ${result.score} out of 100, grade ${result.grade}`);
+      while (ring.firstChild) ring.removeChild(ring.firstChild);
+      const radius = 50;
+      const circumference = 2 * Math.PI * radius;
+      const dash = (Math.max(0, Math.min(100, result.score)) / 100) * circumference;
+      const ns = "http://www.w3.org/2000/svg";
+      const mk = (name, attrs) => {
+        const el = this.doc.createElementNS(ns, name);
+        for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+        return el;
+      };
+      ring.append(mk("circle", { cx: 60, cy: 60, r: radius, fill: "none", stroke: "rgba(148,163,184,0.22)", "stroke-width": 10 }));
+      ring.append(mk("circle", { cx: 60, cy: 60, r: radius, fill: "none", stroke: gradeColour, "stroke-width": 10, "stroke-linecap": "round", "stroke-dasharray": `${dash} ${circumference - dash}`, transform: "rotate(-90 60 60)" }));
+      const scoreText = mk("text", { x: 60, y: 62, "text-anchor": "middle", "font-size": 30, "font-weight": 800, fill: "#f8fafc" });
+      scoreText.textContent = String(result.score);
+      const gradeText = mk("text", { x: 60, y: 82, "text-anchor": "middle", "font-size": 13, "font-weight": 700, fill: gradeColour, "letter-spacing": 1.5 });
+      gradeText.textContent = `GRADE ${result.grade}`;
+      ring.append(scoreText, gradeText);
+    }
+    const grade = this.byId("grade-value");
+    if (grade) grade.textContent = result.grade;
+    const verdict = this.byId("verdict");
+    if (verdict) verdict.textContent = result.verdict;
+    const counts = this.byId("counts");
+    if (counts) {
+      while (counts.firstChild) counts.removeChild(counts.firstChild);
+      const items = [
+        ["error", `${result.counts.fail} errors`],
+        ["warning", `${result.counts.warn} warnings`],
+        ["unverified", `${result.counts.unverified} unverified`],
+        ["passed", `${result.counts.pass} passed`],
+      ];
+      for (const [kind, text] of items) {
+        counts.append(h(this.doc, "span", { class: `count-chip count-${kind}` }, text));
+      }
+    }
+    const chips = this.byId("transport-chips");
+    if (chips) {
+      while (chips.firstChild) chips.removeChild(chips.firstChild);
+      const state = (value) => (value === true ? "yes" : value === false ? "no" : "not verified");
+      chips.append(
+        h(this.doc, "span", { class: "transport-chip", title: result.transport.note || "" }, `HTTPS: ${state(result.transport.https)}`),
+        h(this.doc, "span", { class: "transport-chip", title: result.transport.note || "" }, `CORS: ${state(result.transport.cors)}`),
+      );
+    }
+  }
+
+  /** Findings list. */
+  renderFindings(result) {
+    const list = this.byId("findings-list");
+    if (!list) return;
+    while (list.firstChild) list.removeChild(list.firstChild);
+    for (const finding of result.findings) {
+      const item = h(this.doc, "li", { class: `finding finding-${finding.status}` });
+      const head = h(this.doc, "div", { class: "finding-head" });
+      const mark = { fail: "ERROR", warn: "WARNING", unverified: "UNVERIFIED", pass: "PASS" }[finding.status] || finding.status.toUpperCase();
+      head.append(
+        h(this.doc, "span", { class: `sev sev-${finding.status}` }, mark),
+        h(this.doc, "span", { class: "finding-id" }, finding.id),
+        h(this.doc, "span", { class: "finding-title" }, finding.title),
+      );
+      const detail = h(this.doc, "p", { class: "finding-detail" }, finding.detail);
+      const category = h(this.doc, "span", { class: "finding-cat" }, finding.categoryLabel);
+      item.append(head, detail, category);
+      list.append(item);
+    }
+  }
+
+  /** Network fact grid. */
+  renderNetwork(result) {
+    const grid = this.byId("network-facts");
+    if (!grid) return;
+    while (grid.firstChild) grid.removeChild(grid.firstChild);
+    const network = result.network;
+    const facts = [
+      ["Network", network.name],
+      ["Description", network.description || "(none)"],
+      ["Front agent", network.frontAgent || "(not determined)"],
+      ["Agents", `${network.agentCount} model ${network.agentCount === 1 ? "agent" : "agents"}`],
+      ["Tools", String(network.toolCount || 0) + " coded or toolbox"],
+      ["Site actions", String((network.actions || []).length)],
+      ["MCP servers", String((network.mcp || []).length)],
+      ["Peer networks", String((network.peers || []).length)],
+      ["External origins", (network.externalOrigins || []).join(", ") || "none"],
+    ];
+    for (const [term, value] of facts) {
+      grid.append(h(this.doc, "dt", {}, term), h(this.doc, "dd", {}, value));
+    }
+  }
+
+  /** Topology diagram and node detail. */
+  renderTopology(result) {
+    const svg = this.byId("topology-svg");
+    if (svg) {
+      LensGraph.render(svg, result.topology, {
+        onSelect: (node) => {
+          this.state.selectedNode = node;
+          this.renderNodeDetail();
+        },
+      });
+    }
+    const summary = this.byId("topology-summary");
+    if (summary) {
+      const topology = result.topology;
+      const parts = [`${topology.nodes.length} nodes`, `${topology.edges.length} connections`];
+      if (topology.externalOrigins.length) parts.push(`external: ${topology.externalOrigins.join(", ")}`);
+      parts.push(topology.cycles.length ? `${topology.cycles.length} call cycle${topology.cycles.length === 1 ? "" : "s"} detected` : "no call cycles");
+      summary.textContent = parts.join(" · ");
+    }
+    this.renderNodeDetail();
+  }
+
+  /** The selected node's details panel. */
+  renderNodeDetail() {
+    const panel = this.byId("node-detail");
+    if (!panel) return;
+    while (panel.firstChild) panel.removeChild(panel.firstChild);
+    const node = this.state.selectedNode;
+    if (!node) {
+      panel.append(h(this.doc, "p", { class: "muted" }, "Select a node in the diagram to see its role, description and instructions."));
+      return;
+    }
+    panel.append(
+      h(this.doc, "p", { class: "node-role" }, node.role),
+      h(this.doc, "h3", {}, node.label),
+      h(this.doc, "p", {}, node.description || "No description."),
+    );
+    if (node.instructions) {
+      panel.append(h(this.doc, "p", { class: "node-instructions" }, `“${node.instructions}”`));
+    }
+  }
+
+  /** Trust badge preview and SVG source. */
+  renderBadge(result) {
+    const preview = this.byId("badge-preview");
+    if (preview) {
+      while (preview.firstChild) preview.removeChild(preview.firstChild);
+      const gradeColour = { "A+": "#22c55e", A: "#4ade80", B: "#a3e635", C: "#facc15", D: "#fb923c", F: "#f87171" }[result.grade] || "#94a3b8";
+      preview.append(
+        h(this.doc, "span", { class: "badge-grade", style: `border-color:${gradeColour};color:${gradeColour}` }, result.grade),
+        h(this.doc, "span", { class: "badge-text" }, `AgentLens Trust ${result.score}/100`),
+      );
+    }
+    const code = this.byId("badge-code");
+    if (code) {
+      code.value = LensGraph.badgeSvg(result);
+    }
+  }
+
+  /** Exports kept in this tab. */
+  renderExports() {
+    const list = this.byId("exports-list");
+    if (!list) return;
+    while (list.firstChild) list.removeChild(list.firstChild);
+    if (this.state.exports.length === 0) {
+      list.append(h(this.doc, "li", { class: "muted" }, "No reports exported yet in this tab."));
+      return;
+    }
+    this.state.exports.forEach((item, index) => {
+      const li = h(this.doc, "li", { class: "export-item" });
+      const button = h(this.doc, "button", { type: "button", class: "link-button" }, `Download again: ${item.filename}`);
+      button.addEventListener("click", () => this.downloadKept(index));
+      li.append(button, h(this.doc, "span", { class: "muted" }, ` · ${item.bytes.toLocaleString()} bytes · ${item.format}`));
+      list.append(li);
+    });
+  }
+}
+
+/** Entry point: starts the page in a browser. */
+export class App {
+  static page = null;
+
+  static start(doc) {
+    const page = new LensPage(doc);
+    page.applySavedTheme();
+    return page;
+  }
+}
+
+if (typeof document !== "undefined") {
+  App.page = App.start(document);
+  App.page.start().catch((error) => {
+    console.error("AgentLens start failed", error);
+    App.page.setStatus("AgentLens could not finish loading. Reload the page to try again.", "error");
+  });
+}

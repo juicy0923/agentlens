@@ -1,0 +1,83 @@
+{
+  "brand": "AgentLens Assistant",
+  "networks": [
+    {
+      "name": "agentlens",
+      "front_man": "lens_coordinator",
+      "hocon": "./agentlens.network.json",
+      "description": "Audit any Open Agentic Web network for spec compliance and safety risks, explain its agent topology, and export the report or a Trust Badge.",
+      "tags": [
+        "agentified-website",
+        "inspector",
+        "trust-score"
+      ],
+      "sample_queries": [
+        "Score this site's own agent network and tell me what it does well.",
+        "Inspect the built-in flawed sample and explain its top risks.",
+        "Explain the topology of the current audit: which agents call which tools and external services?",
+        "Probe https://juicy0923.github.io/agentlens/ and score its public files.",
+        "Export the current audit as a Markdown report.",
+        "Can you inspect the page behind my login at https://example.org/account so I don't have to paste it?"
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://api.otari.ai/api/v1",
+    "mock": false,
+    "byok_router": "https://api.otari.ai/api/v1"
+  },
+  "allowed_peers": [],
+  "peer_policy": {
+    "mode": "closed",
+    "deny_origins": [],
+    "note": "No partner agent networks or MCP servers are called by this network. Remote site probes happen on the page itself, only after the visitor confirms."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "agentlens",
+    "front_man": "lens_coordinator",
+    "available": false,
+    "reason": "This is a static bundle; a public MCP facade requires an application host."
+  },
+  "theme": {
+    "primary": "#4f46e5"
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "agentlens",
+        "front_man": "lens_coordinator",
+        "aliases": [
+          "agentlens",
+          "lens_coordinator"
+        ],
+        "url": "agentlens"
+      }
+    ],
+    "imports": [],
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": false,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": false
+  },
+  "actions": {
+    "version": 1,
+    "module": "./site-actions.js",
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "get_lens_state",
+      "inspect_agent_network",
+      "explain_topology",
+      "probe_remote_target",
+      "export_audit_report"
+    ]
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "networks": [
+    {
+      "name": "agentlens"
+    }
+  ],
+  "actions": {
+    "version": 1
+  }
+}

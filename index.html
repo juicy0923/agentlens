@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="AgentLens — Open Agentic Web Inspector & Trust Scorer. Audit any Open Agentic Website's agent network against the MVP profile, draw its topology, and score its trust from 0 to 100.">
+    <title>AgentLens · Open Agentic Web Inspector &amp; Trust Scorer</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="styles.css">
+    <script type="module" src="js/app.js"></script>
+    <script type="module" src="site.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#inspect">Skip to the inspector</a>
+    <header class="topbar">
+      <a class="brand" href="#top" aria-label="AgentLens home">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+          <circle cx="14" cy="14" r="8.5" fill="none" stroke="currentColor" stroke-width="2.4"/>
+          <path d="M20.5 20.5 L28 28" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/>
+          <circle cx="14" cy="14" r="3.2" fill="currentColor"/>
+        </svg>
+        <span class="brand-name">AgentLens</span>
+        <span class="brand-sub">Open Agentic Web Inspector</span>
+      </a>
+      <nav aria-label="Sections">
+        <a href="#inspect">Inspector</a>
+        <a href="#report">Report</a>
+        <a href="#topology">Topology</a>
+        <a href="#assistant">Assistant</a>
+        <a href="#how">Scoring</a>
+      </nav>
+      <div class="topbar-actions">
+        <a class="ghost-button" href="https://github.com/juicy0923/agentlens" rel="noopener">GitHub</a>
+        <button id="theme-toggle" class="ghost-button" type="button" aria-label="Switch between dark and light colours">Dark / Light</button>
+      </div>
+    </header>
+
+    <main id="top">
+      <section class="hero" aria-labelledby="hero-title">
+        <p class="eyebrow">OPEN AGENTIC WEB CHALLENGE · COMMUNITY TOOL</p>
+        <h1 id="hero-title">Inspect any Open Agentic Website.<br><span>Score its trust.</span></h1>
+        <p class="lede">AgentLens reads a site's published <code>agent-manifest.json</code> and agent network, audits them against the Worldwide Agentic Web MVP profile, draws the agent topology, and gives a 0–100 Trust &amp; Spec Score with a shareable badge.</p>
+        <ul class="hero-chips" aria-label="Properties of this site">
+          <li>This site is itself a conforming Open Agentic Website</li>
+          <li>Runs entirely in your browser</li>
+          <li>No server, no account, no tracking</li>
+        </ul>
+      </section>
+
+      <section id="inspect" class="panel" aria-labelledby="inspect-title">
+        <div class="section-head">
+          <span class="step">01</span>
+          <h2 id="inspect-title">Choose a target</h2>
+        </div>
+        <p class="section-note">Audit this site, try the built-in samples, or point AgentLens at another public site. Remote probes ask for your approval first and run as a plain browser <code>GET</code>.</p>
+        <div id="target-cards" class="target-grid" role="group" aria-label="Built-in targets"></div>
+
+        <div class="custom-targets">
+          <form id="url-form" class="custom-card" novalidate>
+            <h3>Probe a public URL</h3>
+            <p class="muted">Give a site folder that holds <code>agent-manifest.json</code>, or a network URL such as <code>https://example.org/agentlens</code>. The target must allow cross-origin reads (CORS).</p>
+            <div class="field-row">
+              <label class="visually-hidden" for="url-input">Site or network URL</label>
+              <input id="url-input" type="url" inputmode="url" autocomplete="off" placeholder="https://example.org/ or https://example.org/agentlens">
+              <button type="submit" class="primary-button">Probe URL</button>
+            </div>
+            <p class="muted small">AgentLens asks you to confirm each destination origin before contacting it. Nothing about you is sent.</p>
+          </form>
+
+          <form id="paste-form" class="custom-card" novalidate>
+            <h3>Paste a <code>.network.json</code></h3>
+            <p class="muted">No CORS needed: paste any resolved network JSON and AgentLens audits it locally. Malicious text is treated as data and is never executed.</p>
+            <label class="visually-hidden" for="paste-input">Network JSON</label>
+            <textarea id="paste-input" rows="4" spellcheck="false" placeholder='{"metadata": {"description": "..."}, "tools": [ ... ]}'></textarea>
+            <button type="submit" class="secondary-button">Audit pasted JSON</button>
+          </form>
+        </div>
+
+        <p id="status-line" class="status-line" role="status" aria-live="polite">Loading this site's published agent network…</p>
+      </section>
+
+      <section id="empty-state" class="panel empty-state" hidden>
+        <h2>No audit yet</h2>
+        <p class="muted">Pick a target above to run a static audit. If a remote probe was refused by CORS, paste the network JSON instead.</p>
+      </section>
+
+      <section id="report" class="panel" data-needs-result hidden aria-labelledby="report-title">
+        <div class="section-head">
+          <span class="step">02</span>
+          <h2 id="report-title">Trust &amp; Spec Score</h2>
+        </div>
+        <div class="score-grid">
+          <div class="score-card">
+            <p class="target-head"><strong id="target-label">—</strong><span id="target-meta" class="muted small"></span></p>
+            <div class="ring-wrap">
+              <svg id="score-ring" role="img" aria-label="Score"></svg>
+            </div>
+            <p id="verdict" class="verdict"></p>
+            <div id="counts" class="counts"></div>
+            <div id="transport-chips" class="transport-chips"></div>
+          </div>
+          <div class="facts-card">
+            <h3>Network facts</h3>
+            <dl id="network-facts" class="facts"></dl>
+          </div>
+        </div>
+
+        <h3 class="subhead">Findings</h3>
+        <ul id="findings-list" class="findings"></ul>
+
+        <div class="report-actions">
+          <h3 class="subhead">Export</h3>
+          <p class="muted">Reports are generated in your browser and downloaded to your device. Exporting asks for your approval first.</p>
+          <div class="button-row">
+            <button id="export-md" type="button" class="primary-button">Export Markdown report</button>
+            <button id="export-json" type="button" class="secondary-button">Export JSON report</button>
+          </div>
+          <ul id="exports-list" class="exports-list"></ul>
+        </div>
+      </section>
+
+      <section id="topology" class="panel" data-needs-result hidden aria-labelledby="topology-title">
+        <div class="section-head">
+          <span class="step">03</span>
+          <h2 id="topology-title">Agent topology</h2>
+        </div>
+        <p id="topology-summary" class="section-note"></p>
+        <div class="topo-wrap">
+          <svg id="topology-svg" class="topo-svg" role="img" aria-label="Agent topology diagram"></svg>
+          <aside id="node-detail" class="node-detail" aria-live="polite"></aside>
+        </div>
+
+        <h3 class="subhead">Trust Badge</h3>
+        <p class="muted">A compact SVG badge for a README or a footer. Copy the SVG source and paste it anywhere.</p>
+        <div class="badge-row">
+          <div id="badge-preview" class="badge-preview" aria-hidden="true"></div>
+          <button id="copy-badge" type="button" class="secondary-button">Copy badge SVG</button>
+        </div>
+        <label class="visually-hidden" for="badge-code">Trust badge SVG code</label>
+        <textarea id="badge-code" class="code-box" rows="6" readonly spellcheck="false"></textarea>
+      </section>
+
+      <section id="assistant" class="panel assistant" aria-labelledby="assistant-heading">
+        <div class="section-head">
+          <span class="step">04</span>
+          <h2 id="assistant-heading">Ask the AgentLens assistant</h2>
+        </div>
+        <p>This site's own agent network — <code>lens_coordinator</code> with <code>spec_auditor</code>, <code>graph_explainer</code> and <code>report_publisher</code> — runs in your browser. Ask it to score a network, explain the diagram, probe a public site after your approval, or export the report.</p>
+        <p class="assistant-note">Your messages and the data the assistant reads go to the LLM provider you choose in ⚙ AI model settings. Your key stays in this browser and is sent only to that router — never to a probed site. Anything that contacts another origin or writes a report asks you first.</p>
+        <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load. The dashboard above still works without it.</p>
+        <div id="agent-app">
+          <div data-ns-slot="header"></div>
+          <div class="assistant-tools">
+            <div data-ns-slot="agents"></div>
+            <details class="assistant-settings">
+              <summary>⚙ AI model settings</summary>
+              <div data-ns-slot="settings"></div>
+            </details>
+          </div>
+          <div data-ns-slot="chat"></div>
+        </div>
+        <div class="query-chips" role="group" aria-label="Sample questions">
+          <p class="muted small">Try a question — it fills the message box above; you press Enter:</p>
+          <button type="button" class="query-chip" data-query="Score this site's own agent network and tell me what it does well.">Score this site's network</button>
+          <button type="button" class="query-chip" data-query="Inspect the built-in flawed sample and explain its top risks.">Inspect the flawed sample</button>
+          <button type="button" class="query-chip" data-query="Explain the topology of the current audit: which agents call which tools and external services?">Explain the topology</button>
+          <button type="button" class="query-chip" data-query="Probe https://juicy0923.github.io/agentlens/ and score its public files.">Probe AgentLens's public URL</button>
+          <button type="button" class="query-chip" data-query="Export the current audit as a Markdown report.">Export a Markdown report</button>
+        </div>
+      </section>
+
+      <section id="how" class="panel" aria-labelledby="how-title">
+        <div class="section-head">
+          <span class="step">05</span>
+          <h2 id="how-title">How the score works</h2>
+        </div>
+        <p class="section-note">The static audit checks 17 rules in five categories, weighted to 100. A failed rule deducts its full weight, a warning deducts half, and checks marked <em>unverified</em> (such as CORS on a same-origin or pasted network) deduct nothing but are named in the report.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th scope="col">Category</th><th scope="col">Weight</th><th scope="col">What it checks</th></tr></thead>
+            <tbody>
+              <tr><td>Spec &amp; structure</td><td>25</td><td>Parses as an agent network, unique named agents, a description and instructions, every tool reference resolves, fully resolved data with no local paths.</td></tr>
+              <tr><td>Grounded capability</td><td>10</td><td>At least one MCP server, registered site action, coded tool or toolbox tool the agents can actually call.</td></tr>
+              <tr><td>Hosting &amp; manifest</td><td>20</td><td>HTTPS, CORS so other sites can read the manifest and network, a valid manifest entry, and profile-shaped peer and MCP URLs.</td></tr>
+              <tr><td>Instructions &amp; safety</td><td>30</td><td>Prompt-injection and exfiltration text, covert behaviour, consent bypass, over-broad tool names, call cycles and graph size.</td></tr>
+              <tr><td>Privacy &amp; secrets</td><td>15</td><td>Private-context (<code>sly_data</code>) rules name each field and never use <code>true</code> or <code>"*"</code>; no API keys or bearer tokens in the network text.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="muted">Grades: <strong>A+</strong> 95–100 · <strong>A</strong> 88–94 · <strong>B</strong> 78–87 · <strong>C</strong> 68–77 · <strong>D</strong> 58–67 · <strong>F</strong> below 58. See the <a href="https://github.com/cognizant-ai-labs/agentic-web/blob/main/docs/worldwide_agentic_web_mvp_spec.md" rel="noopener">MVP profile</a> and the official <a href="https://github.com/cognizant-ai-labs/agentic-web/blob/main/conformance/README.md" rel="noopener">conformance check</a>.</p>
+        <p class="muted">AgentLens is itself a conforming Open Agentic Website: its manifest is at <a href="./agent-manifest.json">agent-manifest.json</a> and its network URL is <code>https://juicy0923.github.io/agentlens/agentlens</code>. Run the official check on it: <code>node conformance/check_site.mjs https://juicy0923.github.io/agentlens/</code>.</p>
+      </section>
+    </main>
+
+    <footer>
+      <p><strong>AgentLens</strong> — Open Agentic Web Inspector &amp; Trust Scorer · built for the Open Agentic Web Challenge.</p>
+      <p class="muted small">AgentLens is a static site. Audits and reports live in your browser tab only. The assistant follows the Open Agentic Web profile: your LLM key stays in this browser, actions that cannot be undone ask for your confirmation, and remote probes send nothing but a plain <code>GET</code>.</p>
+    </footer>
+  </body>
+</html>
