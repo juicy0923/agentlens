@@ -8,6 +8,7 @@
 import { AgentLensAudit } from "./audit.js";
 import { BADGE_GRADE_COLOURS, LensGraph } from "./graph.js";
 import { LensReport } from "./report.js";
+import { PeerCall, testPeerCall } from "./peer-call.js";
 import {
   COMPLIANT_SAMPLE,
   DEMO_TARGETS,
@@ -17,6 +18,10 @@ import {
   SAMPLE_TRANSPORT,
   findTarget,
 } from "./samples.js";
+
+/** Headline question and tagline used across the page, state and report. */
+export const AGENT_QUESTION = "What would stop me from connecting this peer?";
+export const AGENTLENS_TAGLINE = "See what your browser can verify before you connect to an Open Agentic Web peer.";
 
 /** Tiny DOM helper: create an element with text, never HTML. */
 function h(doc, tag, attributes = {}, text = null) {
@@ -44,6 +49,7 @@ export class LensPage {
       lastError: null,
       exports: [],
       selectedNode: null,
+      lastProbe: null,
       status: "Loading this site's published agent network…",
       statusKind: "info",
     };
@@ -84,6 +90,8 @@ export class LensPage {
     if (json) json.addEventListener("click", () => this.chooseExport("json"));
     const copy = this.byId("copy-badge");
     if (copy) copy.addEventListener("click", () => this.copyBadge());
+    const peerCall = this.byId("peer-call-button");
+    if (peerCall) peerCall.addEventListener("click", () => this.choosePeerCall());
     const theme = this.byId("theme-toggle");
     if (theme) {
       theme.addEventListener("click", () => this.toggleTheme());
@@ -134,7 +142,11 @@ export class LensPage {
     if (!holder) return;
     while (holder.firstChild) holder.removeChild(holder.firstChild);
     for (const target of DEMO_TARGETS) {
-      const card = h(this.doc, "button", { type: "button", class: "target-card", dataset: { target: target.id } });
+      const card = h(this.doc, "button", {
+        type: "button",
+        class: `target-card${target.featured ? " target-card-featured" : ""}`,
+        dataset: { target: target.id, relation: target.relationship || "target" },
+      });
       card.append(
         h(this.doc, "span", { class: "target-badge" }, target.badge),
         h(this.doc, "span", { class: "target-label" }, target.label),
@@ -142,6 +154,9 @@ export class LensPage {
       );
       if (target.url) {
         card.append(h(this.doc, "span", { class: "target-url" }, target.url));
+      }
+      if (target.relationship) {
+        card.append(h(this.doc, "span", { class: "target-relation" }, `Origin: ${target.relationship}`));
       }
       card.addEventListener("click", () => {
         this.chooseTarget(target.id);
@@ -156,20 +171,24 @@ export class LensPage {
     const target = findTarget(id);
     if (!target) return;
     if (target.kind === "url") {
+      const origin = this.originOf(target.url);
+      const crossOrigin = origin !== this.originOf(this.doc.baseURI || this.doc.location?.href || "");
       const ok = await this.askConfirm({
         title: "Contact this site?",
-        sentence: "AgentLens will make a read-only GET request to this origin for its agent-manifest.json and network file. Nothing about you is uploaded.",
+        sentence: `AgentLens will make one read-only GET request to this origin for its agent-manifest.json, then the network file the manifest names. Nothing about you is uploaded. If you decline, 0 requests are sent to ${origin} and nothing is fetched.`,
         details: {
           "Target URL": target.url,
-          "Destination origin": this.originOf(target.url),
+          "Destination origin": origin,
+          "Origin relation": crossOrigin ? "cross-origin — CORS is exercised for real" : "same origin as AgentLens — CORS stays Unverified",
           "What is fetched": "agent-manifest.json, then the network file it names",
           "What is sent": "A plain GET with credentials omitted",
+          "If you decline": `0 requests to ${origin}; nothing is fetched`,
         },
         confirm: "Fetch and audit",
         decline: "Don't contact it",
       });
       if (!ok) {
-        this.setStatus("Cancelled: nothing was fetched from " + this.originOf(target.url) + ".", "info");
+        this.setStatus("Cancelled: 0 requests were sent to " + origin + ". Nothing was fetched.", "info");
         return;
       }
       await this.probeRemote(target.url);
@@ -204,18 +223,19 @@ export class LensPage {
     }
     const ok = await this.askConfirm({
       title: "Contact this site?",
-      sentence: "AgentLens will make a read-only GET request to this origin for its agent-manifest.json and network file. Nothing about you is uploaded.",
+      sentence: `AgentLens will make one read-only GET request to this origin for its agent-manifest.json, then the network file the manifest names. Nothing about you is uploaded. If you decline, 0 requests are sent to ${parsed.origin} and nothing is fetched.`,
       details: {
         "Target URL": parsed.href,
         "Destination origin": parsed.origin,
         "What is fetched": "agent-manifest.json, then the network file it names",
         "What is sent": "A plain GET with credentials omitted",
+        "If you decline": `0 requests to ${parsed.origin}; nothing is fetched`,
       },
       confirm: "Fetch and audit",
       decline: "Don't contact it",
     });
     if (!ok) {
-      this.setStatus("Cancelled: nothing was fetched from " + parsed.origin + ".", "info");
+      this.setStatus("Cancelled: 0 requests were sent to " + parsed.origin + ". Nothing was fetched.", "info");
       return;
     }
     await this.probeRemote(parsed.href);
@@ -322,10 +342,11 @@ export class LensPage {
   publish(result) {
     this.state.lastResult = result;
     this.state.lastError = null;
+    this.state.lastProbe = null;
     this.state.selectedNode = null;
     const counts = result.counts;
     this.setStatus(
-      `Audited ${result.source.label}: ${result.score}/100 (${result.grade}) · ${counts.fail} errors, ${counts.warn} warnings, ${counts.unverified} unverified.`,
+      `Audited ${result.source.label}: ${result.score}/100 (${result.grade}) · ${result.verdict}`,
       counts.fail ? "error" : "ok",
     );
     this.render();
@@ -353,10 +374,17 @@ export class LensPage {
           https,
           cors: null,
           note: this.doc.location.protocol === "https:"
-            ? "Same-origin read: CORS was not exercised. Probe this site's public URL to verify cross-origin headers."
+            ? "Same-origin read: CORS was not exercised. Probe this site's public URL from another origin, or a cross-origin peer such as Endpoint Primer, to verify CORS headers."
             : "Served over local HTTP: HTTPS and CORS are not verified.",
         },
-        source: { kind: "self", label: "AgentLens (this site)", url: this.doc.location.href },
+        source: {
+          kind: "self",
+          label: "AgentLens (this site)",
+          url: this.doc.location.href,
+          manifestUrl: new URL("agent-manifest.json", base).href,
+          networkUrl: new URL(entry.hocon, base).href,
+          callerOrigin: this.doc.location.origin,
+        },
       });
       this.state.targetId = "agentlens";
       this.publish(result);
@@ -409,7 +437,11 @@ export class LensPage {
       network,
       manifest,
       transport: { https: null, cors: null, note: "Pasted JSON: hosting, HTTPS and CORS were not verified." },
-      source: { kind: "paste", label: "Pasted .network.json" },
+      source: {
+        kind: "paste",
+        label: "Pasted .network.json",
+        callerOrigin: this.doc.location ? this.doc.location.origin : null,
+      },
     });
     this.state.targetId = "paste";
     this.publish(result);
@@ -460,6 +492,9 @@ export class LensPage {
       this.setStatus("That URL cannot be parsed.", "error");
       return { ok: false, reason: "That URL cannot be parsed." };
     }
+    const origin = new URL(target.manifestUrl).origin;
+    let stage = "manifest";
+    let networkUrl = null;
     this.setStatus(`Fetching ${target.manifestUrl} …`, "info");
     try {
       let manifestResponse;
@@ -493,7 +528,8 @@ export class LensPage {
       if (!entry || typeof entry.hocon !== "string") {
         throw new Error("The manifest entry has no hocon location.");
       }
-      const networkUrl = new URL(entry.hocon, target.manifestUrl).href;
+      networkUrl = new URL(entry.hocon, target.manifestUrl).href;
+      stage = "network";
       this.setStatus(`Fetching ${networkUrl} …`, "info");
       let networkResponse;
       try {
@@ -510,7 +546,7 @@ export class LensPage {
       } catch {
         throw new Error(`${networkUrl} did not return JSON. Published networks must be resolved JSON, not HOCON with includes.`);
       }
-      const crossOrigin = new URL(target.manifestUrl).origin !== this.doc.location.origin;
+      const crossOrigin = origin !== this.doc.location.origin;
       const https = new URL(target.manifestUrl).protocol === "https:";
       const result = AgentLensAudit.audit({
         network,
@@ -522,7 +558,14 @@ export class LensPage {
             ? "Cross-origin read from AgentLens succeeded, so other origins can read it."
             : "Same-origin read: CORS was not exercised by this probe.",
         },
-        source: { kind: "probe", label: `${new URL(target.manifestUrl).host} · ${entry.name || "network"}`, url: rawUrl },
+        source: {
+          kind: "probe",
+          label: `${new URL(target.manifestUrl).host} · ${entry.name || "network"}`,
+          url: rawUrl,
+          manifestUrl: target.manifestUrl,
+          networkUrl,
+          callerOrigin: this.doc.location.origin,
+        },
       });
       this.state.targetId = "probe";
       this.publish(result);
@@ -531,11 +574,47 @@ export class LensPage {
     } catch (error) {
       const reason = String(error && error.message ? error.message : error);
       this.state.lastError = reason;
+      this.state.lastProbe = this.blockedProbe({ rawUrl, target, origin, networkUrl, stage, reason });
+      this.state.lastResult = null;
       this.setStatus(reason, "error");
       this.state.busy = false;
       this.render();
       return { ok: false, reason };
     }
+  }
+
+  /**
+   * Build the blocked verification-scope record shown when a probe cannot read
+   * the target (CORS, HTTP error, offline, invalid manifest).
+   */
+  blockedProbe({ rawUrl, target, origin, networkUrl, stage, reason }) {
+    const manifestStatus = stage === "manifest" ? "blocked" : "readable";
+    const networkStatus = "blocked";
+    return {
+      url: rawUrl,
+      origin,
+      manifestUrl: target ? target.manifestUrl : null,
+      networkUrl: networkUrl || null,
+      checkedAt: new Date().toISOString(),
+      reason,
+      manifest: {
+        status: manifestStatus,
+        label: AgentLensAudit.scopeLabel("manifest", manifestStatus),
+        path: target ? target.manifestUrl : origin,
+        note: stage === "manifest" ? "The browser could not read agent-manifest.json from this origin (CORS, HTTP or offline)." : "agent-manifest.json was read; the network file was not.",
+      },
+      network: {
+        status: networkStatus,
+        label: AgentLensAudit.scopeLabel("network", networkStatus),
+        path: networkUrl || `${origin}/…network.json`,
+        note: "The browser could not read the network file from this origin.",
+      },
+      peerCall: {
+        status: "not_tested",
+        label: AgentLensAudit.scopeLabel("peer_call", "not_tested"),
+      },
+      nextAction: "Ask the site owner to send Access-Control-Allow-Origin for agent-manifest.json and the network file, check the URL, or paste the .network.json on this page to audit it locally.",
+    };
   }
 
   /**
@@ -576,6 +655,166 @@ export class LensPage {
       "Destination origin": parsed.origin,
       "Manifest request": manifestUrl,
       "What is sent": "A plain GET, no credentials, nothing about you",
+      "If you decline": `0 requests to ${parsed.origin}; nothing is fetched`,
+    };
+  }
+
+  /**
+   * The live cross-origin peer that can be called right now, or null. A same-origin
+   * target (this site, its public URL, SplitTrip) is never offered as a peer call.
+   *
+   * :param result: The current audit result.
+   * :return: { origin, callerOrigin, bridgeUrl, agentTools } or null.
+   */
+  peerCallTarget(result) {
+    if (!result || !result.source || result.source.kind !== "probe") {
+      return null;
+    }
+    const origin = result.targetOrigin;
+    const callerOrigin = result.callerOrigin;
+    if (!origin || !callerOrigin || origin === callerOrigin) {
+      return null;
+    }
+    const manifestActions = result.manifestActions || null;
+    if (!manifestActions || !manifestActions.bridgeUrl) {
+      return null;
+    }
+    return {
+      origin,
+      callerOrigin,
+      bridgeUrl: manifestActions.bridgeUrl,
+      agentTools: Array.isArray(manifestActions.agentTools) ? manifestActions.agentTools : [],
+    };
+  }
+
+  /**
+   * Readable details for the confirmation dialog of a peer call, from page state.
+   */
+  peerCallDetails(args = {}) {
+    const result = this.state.lastResult;
+    const peer = this.peerCallTarget(result);
+    if (!peer) {
+      const sameOrigin = Boolean(result && result.targetOrigin && result.callerOrigin && result.targetOrigin === result.callerOrigin);
+      return {
+        refusal: sameOrigin
+          ? "This target is on the same origin as AgentLens, so a cross-origin peer call cannot be verified here. Probe Endpoint Primer (https://endpoint-primer.pages.dev/) instead."
+          : "No cross-origin peer with an action bridge is loaded. Probe https://endpoint-primer.pages.dev/ first.",
+      };
+    }
+    return this.peerCallDetailsFor(peer, args);
+  }
+
+  /**
+   * Readable details for one peer call.
+   */
+  peerCallDetailsFor(peer, args = {}) {
+    const wanted = typeof args.action === "string" ? args.action.trim() : "";
+    if (wanted && peer.agentTools.length > 0 && !peer.agentTools.includes(wanted)) {
+      return {
+        refusal: `"${wanted}" is not in the peer manifest's actions.agentTools (${peer.agentTools.join(", ")}).`,
+      };
+    }
+    const candidate = wanted || peer.agentTools.find((name) => name === "list_terms") || peer.agentTools[0] || "(the bridge's first shared read-only action)";
+    return {
+      "Target origin": peer.origin,
+      "Caller origin": peer.callerOrigin,
+      "Bridge URL": peer.bridgeUrl,
+      "Action": `${candidate} — read-only; the bridge catalog is checked first`,
+      "What is sent": "One read-only action call in a hidden bridge frame on the peer's origin; nothing about you",
+      "If you decline": `0 requests to ${peer.origin}; Peer call stays Not tested`,
+    };
+  }
+
+  /**
+   * Page button flow: ask the visitor, then call one read-only peer action.
+   * Declining returns before any frame, fetch or network request is made.
+   */
+  async choosePeerCall(args = {}) {
+    if (this.state.busy) {
+      return { ok: false, reason: "AgentLens is busy with another request." };
+    }
+    const result = this.state.lastResult;
+    const peer = this.peerCallTarget(result);
+    if (!peer) {
+      const details = this.peerCallDetails(args);
+      const reason = details.refusal || "No cross-origin peer with an action bridge is loaded.";
+      this.setStatus(reason, "error");
+      return { ok: false, reason };
+    }
+    const details = this.peerCallDetailsFor(peer, args);
+    if (details.refusal) {
+      this.setStatus(details.refusal, "error");
+      return { ok: false, reason: details.refusal };
+    }
+    const ok = await this.askConfirm({
+      title: "Call one read-only peer action?",
+      sentence: `AgentLens will open the action bridge on ${peer.origin} in a hidden frame and call one shared read-only action. Only that call is sent — nothing about you. If you decline, 0 requests are sent to ${peer.origin}.`,
+      details,
+      confirm: "Call read-only action",
+      decline: "Don't call it",
+    });
+    if (!ok) {
+      this.setStatus(`Cancelled: 0 requests were sent to ${peer.origin}. Peer call stays Not tested.`, "info");
+      return { ok: false, cancelled: true, requestsSent: 0 };
+    }
+    return this.performPeerCall(peer, args);
+  }
+
+  /**
+   * Run the approved peer call, attach its record to the audit result and render.
+   * Callers must have obtained the visitor's approval first (the page dialog or
+   * the runtime's confirmation dialog for the call_peer_action site action).
+   */
+  async performPeerCall(peer, args = {}) {
+    this.state.busy = true;
+    this.setStatus(`Calling one read-only action on ${peer.origin} …`, "info");
+    const outcome = await testPeerCall({
+      bridgeUrl: peer.bridgeUrl,
+      action: typeof args.action === "string" ? args.action : undefined,
+      callerOrigin: peer.callerOrigin,
+      targetOrigin: peer.origin,
+      doc: this.doc,
+      win: this.doc.defaultView,
+    });
+    const record = AgentLensAudit.peerCallRecord({ ...outcome, path: peer.bridgeUrl }, this.state.lastResult);
+    this.state.lastResult = AgentLensAudit.withPeerCall(this.state.lastResult, record);
+    this.state.busy = false;
+    if (record.status === "verified") {
+      this.setStatus(`Peer call verified: ${record.observation}`, "ok");
+    } else {
+      this.setStatus(`Peer call failed on ${peer.origin}: ${record.observation}`, "error");
+    }
+    this.render();
+    return { ok: record.status === "verified", peerCall: record };
+  }
+
+  /**
+   * The call_peer_action site action. The runtime already asked the visitor to
+   * confirm before execute() runs; nothing is contacted when they decline.
+   */
+  async callPeerAction(args = {}) {
+    if (this.state.busy) {
+      return { ok: false, reason: "AgentLens is busy with another request." };
+    }
+    const result = this.state.lastResult;
+    const peer = this.peerCallTarget(result);
+    if (!peer) {
+      const details = this.peerCallDetails(args);
+      return { ok: false, reason: details.refusal || "No cross-origin peer with an action bridge is loaded. Probe https://endpoint-primer.pages.dev/ first." };
+    }
+    const details = this.peerCallDetailsFor(peer, args);
+    if (details.refusal) {
+      return { ok: false, reason: details.refusal };
+    }
+    const out = await this.performPeerCall(peer, args);
+    const summary = this.inspectSummary(this.state.lastResult, "all");
+    return {
+      ...summary,
+      tool: "website_call_peer_action",
+      peerCall: out.peerCall,
+      calledAction: out.peerCall.action,
+      requestsSent: 1,
+      note: "The browser asked for approval before the peer call. The read-only call ran on the peer's origin; nothing about the visitor was sent.",
     };
   }
 
@@ -678,18 +917,42 @@ export class LensPage {
   getState() {
     const result = this.state.lastResult;
     const counts = result ? result.counts : null;
+    const peerTarget = result ? this.peerCallTarget(result) : null;
     return {
       site: "AgentLens — Open Agentic Web Inspector & Trust Scorer",
+      tagline: AGENTLENS_TAGLINE,
+      leadQuestion: AGENT_QUESTION,
       rulesVersion: AgentLensAudit.VERSION,
-      targets: DEMO_TARGETS.map((target) => ({ id: target.id, label: target.label, kind: target.kind, url: target.url || null })),
-      currentTarget: result ? { label: result.source.label, kind: result.source.kind, url: result.source.url } : null,
+      targets: DEMO_TARGETS.map((target) => ({
+        id: target.id,
+        label: target.label,
+        kind: target.kind,
+        url: target.url || null,
+        relationship: target.relationship || null,
+      })),
+      currentTarget: result
+        ? {
+            label: result.source.label,
+            kind: result.source.kind,
+            url: result.source.url,
+            callerOrigin: result.callerOrigin,
+            targetOrigin: result.targetOrigin,
+          }
+        : null,
       lastError: this.state.lastError,
+      lastProbe: this.state.lastProbe,
       lastAudit: result
         ? {
             score: result.score,
             grade: result.grade,
             verdict: result.verdict,
             auditedAt: result.auditedAt,
+            callerOrigin: result.callerOrigin,
+            targetOrigin: result.targetOrigin,
+            verificationScope: result.verificationScope,
+            peerCall: result.verificationScope ? result.verificationScope.peer_call : null,
+            peerCallAvailable: Boolean(peerTarget),
+            peerCallBridge: peerTarget ? { origin: peerTarget.origin, bridgeUrl: peerTarget.bridgeUrl, agentTools: peerTarget.agentTools } : null,
             counts,
             transport: result.transport,
             network: {
@@ -707,7 +970,16 @@ export class LensPage {
             issues: result.findings
               .filter((finding) => finding.status !== "pass")
               .slice(0, 12)
-              .map((finding) => ({ id: finding.id, severity: finding.severity, category: finding.category, title: finding.title, detail: finding.detail })),
+              .map((finding) => ({
+                id: finding.id,
+                status: finding.status,
+                severity: finding.severity,
+                category: finding.category,
+                title: finding.title,
+                path: finding.path,
+                observation: finding.observation,
+                nextAction: finding.nextAction,
+              })),
             passed: result.findings.filter((finding) => finding.status === "pass").map((finding) => `${finding.id} ${finding.title}`),
             topologySummary: {
               nodes: result.topology.nodes.length,
@@ -720,11 +992,13 @@ export class LensPage {
       exports: this.state.exports.map((item) => ({ filename: item.filename, format: item.format, bytes: item.bytes, at: item.at })),
       limits: [
         "The audit is static: it reads published network data and the manifest, not what a runtime does while it runs.",
-        "Remote probing contacts another origin only after the visitor approves, and needs that origin to allow cross-origin reads (CORS).",
+        "The score never speaks before the verification scope: say what the browser verified (Manifest, Network, Peer call) before the score, and never call a network 'Conforming and clean' unless there are 0 errors, 0 warnings, 0 unverified checks and the peer call is Verified.",
+        "Remote probing contacts another origin only after the visitor approves, and needs that origin to allow cross-origin reads (CORS). If the visitor declines, 0 requests are sent.",
+        "A peer call runs one shared read-only action on the peer's own origin after the visitor approves. If they decline, 0 requests are sent.",
         "Audits and exports live in this browser tab only. There is no server, no account and no history stored.",
-        "The assistant's actions never run a probe or an export without the visitor's confirmation first.",
+        "The assistant's actions never run a probe, a peer call or an export without the visitor's confirmation first.",
       ],
-      note: "Call website_get_lens_state again in each turn that needs it: the visitor can also change the target on the page.",
+      note: "Call website_get_lens_state again in each turn that needs it: the visitor can also change the target on the page. For a live cross-origin peer, call website_probe_remote_target to load it and website_call_peer_action (after approval) to verify one read-only peer action.",
     };
   }
 
@@ -783,16 +1057,33 @@ export class LensPage {
     const category = ["structure", "grounding", "transport", "safety", "privacy"].includes(focus) ? focus : null;
     const findings = result.findings
       .filter((finding) => (category ? finding.category === category : true))
-      .map((finding) => ({ id: finding.id, category: finding.category, severity: finding.severity, title: finding.title, detail: finding.detail }));
+      .map((finding) => ({
+        id: finding.id,
+        status: finding.status,
+        category: finding.category,
+        severity: finding.severity,
+        title: finding.title,
+        path: finding.path,
+        observation: finding.observation,
+        nextAction: finding.nextAction,
+      }));
+    const peerTarget = this.peerCallTarget(result);
     return {
       ok: true,
+      tool: "website_inspect_agent_network",
       source: result.source,
       rulesVersion: result.version,
       auditedAt: result.auditedAt,
+      checkedAt: result.auditedAt,
+      callerOrigin: result.callerOrigin,
+      targetOrigin: result.targetOrigin,
       score: result.score,
       grade: result.grade,
       verdict: result.verdict,
       counts: result.counts,
+      verificationScope: result.verificationScope,
+      peerCall: result.verificationScope ? result.verificationScope.peer_call : null,
+      peerCallAvailable: Boolean(peerTarget),
       focus: category || "all",
       findings,
       network: result.network,
@@ -802,7 +1093,7 @@ export class LensPage {
         cycles: result.topology.cycles,
         externalOrigins: result.topology.externalOrigins,
       },
-      note: "The page's dashboard and topology diagram were updated to show this audit. Checks marked unverified do not change the score.",
+      note: "The page's dashboard and topology diagram were updated to show this audit. Report the verification scope (Manifest, Network, Peer call) and the finding ids with their paths and next actions before the score. Checks marked unverified do not change the score. Do not call a network 'Conforming and clean' unless there are 0 errors, 0 warnings, 0 unverified checks and the peer call is Verified.",
     };
   }
 
@@ -932,6 +1223,7 @@ export class LensPage {
       line.textContent = this.state.status;
       line.dataset.kind = this.state.statusKind;
     }
+    this.renderProbeScope();
     if (!result) {
       return;
     }
@@ -952,6 +1244,8 @@ export class LensPage {
       const when = result.auditedAt ? new Date(result.auditedAt).toISOString().replace("T", " ").slice(0, 19) + " UTC" : "";
       meta.textContent = `Rule set v${result.version} · ${when}${result.source.url ? " · " + result.source.url : ""}`;
     }
+    this.renderScopeBadges(result);
+    this.renderPeerCall(result);
     const ring = this.byId("score-ring");
     if (ring) {
       // The ring colour comes from theme-aware CSS classes: navy for good grades, muted red for D/F.
@@ -1005,7 +1299,92 @@ export class LensPage {
     }
   }
 
-  /** Findings list. */
+  /**
+   * The three verification scope badges above the score ring. They always name
+   * what the browser actually verified before the score is read.
+   */
+  renderScopeBadges(result) {
+    const holder = this.byId("scope-badges");
+    if (!holder) return;
+    while (holder.firstChild) holder.removeChild(holder.firstChild);
+    const scope = result.verificationScope || {};
+    for (const [kind, item] of [["manifest", scope.manifest], ["network", scope.network], ["peer_call", scope.peer_call]]) {
+      if (!item) continue;
+      const status = item.status || (kind === "peer_call" ? "not_tested" : "unverified");
+      const title = [item.path, item.note].filter(Boolean).join(" — ");
+      holder.append(h(this.doc, "span", {
+        class: `scope-badge scope-${kind} scope-status-${status}`,
+        title,
+        dataset: { scope: kind, status },
+      }, item.label || AgentLensAudit.scopeLabel(kind, status)));
+    }
+  }
+
+  /** Peer-call row under the scope badges: button and plain-language note. */
+  renderPeerCall(result) {
+    const wrap = this.byId("peer-call");
+    const button = this.byId("peer-call-button");
+    const note = this.byId("peer-call-note");
+    if (!wrap) return;
+    wrap.hidden = false;
+    const peer = this.peerCallTarget(result);
+    const scope = result.verificationScope && result.verificationScope.peer_call ? result.verificationScope.peer_call : null;
+    if (button) {
+      button.hidden = !peer;
+      button.textContent = scope && scope.status === "verified" ? "Call a read-only peer action again" : "Call one read-only peer action";
+    }
+    let text = "";
+    if (peer) {
+      if (scope && scope.status === "verified") {
+        text = `Verified on ${scope.target_origin || peer.origin}: ${scope.observation || ""} (${scope.action || "read-only action"})`;
+      } else if (scope && scope.status === "failed") {
+        text = `Failed on ${peer.origin}: ${scope.observation || "no answer"}. Next action: ${scope.next_action || "retry or check the peer bridge"}`;
+      } else {
+        text = `Cross-origin peer loaded (target ${peer.origin} vs caller ${peer.callerOrigin}). Peer call is not tested yet. The browser asks before the call; declining sends 0 requests.`;
+      }
+    } else if (result.source.kind === "probe" && result.targetOrigin && result.callerOrigin && result.targetOrigin === result.callerOrigin) {
+      text = "Same-origin target: CORS and a cross-origin peer call are not exercised here. Probe Endpoint Primer (https://endpoint-primer.pages.dev/) to test them.";
+    } else if (result.source.kind === "probe") {
+      text = "This peer publishes no action bridge, so no read-only peer call can be tested.";
+    } else if (result.source.kind === "paste") {
+      text = "Pasted JSON: a peer call cannot be tested without a live origin.";
+    } else if (result.source.kind === "builtin") {
+      text = "Bundled sample: no published URL was fetched, so Manifest and Network stay Unverified and the peer call is not tested.";
+    } else {
+      text = "Same-origin read: CORS and a cross-origin peer call stay Unverified here. Probe Endpoint Primer (https://endpoint-primer.pages.dev/) to test them.";
+    }
+    if (note) note.textContent = text;
+  }
+
+  /** Verification scope strip shown when a live probe is Blocked. */
+  renderProbeScope() {
+    const holder = this.byId("probe-scope");
+    if (!holder) return;
+    while (holder.firstChild) holder.removeChild(holder.firstChild);
+    const probe = this.state.lastProbe;
+    if (!probe) {
+      holder.hidden = true;
+      return;
+    }
+    holder.hidden = false;
+    holder.append(h(this.doc, "h3", {}, `Probe blocked: ${probe.origin}`));
+    const badges = h(this.doc, "div", { class: "scope-badges" });
+    for (const [kind, item] of [["manifest", probe.manifest], ["network", probe.network], ["peer_call", probe.peerCall]]) {
+      if (!item) continue;
+      badges.append(h(this.doc, "span", {
+        class: `scope-badge scope-${kind} scope-status-${item.status}`,
+        title: [item.path, item.note].filter(Boolean).join(" — "),
+        dataset: { scope: kind, status: item.status },
+      }, item.label));
+    }
+    holder.append(
+      badges,
+      h(this.doc, "p", { class: "probe-scope-reason" }, probe.reason || ""),
+      h(this.doc, "p", { class: "muted small" }, `Next action: ${probe.nextAction}`),
+    );
+  }
+
+  /** Findings list with path, observation and one-line next action on every card. */
   renderFindings(result) {
     const list = this.byId("findings-list");
     if (!list) return;
@@ -1019,9 +1398,21 @@ export class LensPage {
         h(this.doc, "span", { class: "finding-id" }, finding.id),
         h(this.doc, "span", { class: "finding-title" }, finding.title),
       );
-      const detail = h(this.doc, "p", { class: "finding-detail" }, finding.detail);
+      const evidence = h(this.doc, "dl", { class: "finding-evidence" });
+      if (finding.path) {
+        const pathValue = h(this.doc, "dd", { class: "finding-path" });
+        pathValue.append(h(this.doc, "code", {}, finding.path));
+        evidence.append(h(this.doc, "dt", {}, "Path"), pathValue);
+      }
+      evidence.append(
+        h(this.doc, "dt", {}, "Observation"),
+        h(this.doc, "dd", { class: "finding-detail" }, finding.observation || finding.detail || ""),
+      );
+      if (finding.nextAction) {
+        evidence.append(h(this.doc, "dt", {}, "Next action"), h(this.doc, "dd", { class: "finding-next" }, finding.nextAction));
+      }
       const category = h(this.doc, "span", { class: "finding-cat" }, finding.categoryLabel);
-      item.append(head, detail, category);
+      item.append(head, evidence, category);
       list.append(item);
     }
   }
@@ -1096,9 +1487,14 @@ export class LensPage {
     if (preview) {
       while (preview.firstChild) preview.removeChild(preview.firstChild);
       const gradeColour = BADGE_GRADE_COLOURS[result.grade] || "#dce7f3";
+      const badgeText = h(this.doc, "span", { class: "badge-text" });
+      badgeText.append(
+        h(this.doc, "span", { class: "badge-score" }, `AgentLens Trust ${result.score}/100`),
+        h(this.doc, "span", { class: "badge-meta" }, `checked ${LensGraph.checkDate(result)} · unverified: ${result.counts.unverified} · ${LensGraph.peerCallPhrase(result)}`),
+      );
       preview.append(
         h(this.doc, "span", { class: "badge-grade", style: `border-color:${gradeColour};color:${gradeColour}` }, result.grade),
-        h(this.doc, "span", { class: "badge-text" }, `AgentLens Trust ${result.score}/100`),
+        badgeText,
       );
     }
     const code = this.byId("badge-code");

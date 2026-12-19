@@ -227,7 +227,39 @@ export class LensGraph {
   }
 
   /**
+   * ISO date (YYYY-MM-DD) of the newest check in an audit result.
+   *
+   * :param result: The audit result.
+   * :return: Date text, or "unknown".
+   */
+  static checkDate(result) {
+    const scope = result && result.verificationScope ? result.verificationScope : {};
+    const peer = scope.peer_call || {};
+    const iso = (peer.checked_at || "") || (result && result.auditedAt) || "";
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) {
+      return "unknown";
+    }
+    return date.toISOString().slice(0, 10);
+  }
+
+  /**
+   * Peer-call phrase for the badge and preview, from the verification scope.
+   */
+  static peerCallPhrase(result) {
+    const scope = result && result.verificationScope ? result.verificationScope : {};
+    const peer = scope.peer_call || {};
+    const status = peer.status || "not_tested";
+    if (status === "verified") return "peer call: verified";
+    if (status === "failed") return "peer call: failed";
+    return "peer call: not tested";
+  }
+
+  /**
    * Build the shareable Trust Badge SVG snippet for an audit result.
+   *
+   * The badge carries the check date, the number of unverified checks and the
+   * peer-call state, so it never claims more than the browser verified.
    *
    * :param result: The audit result.
    * :return: SVG text.
@@ -236,16 +268,21 @@ export class LensGraph {
     const score = Number.isFinite(result.score) ? result.score : 0;
     const grade = String(result.grade || "F");
     const colour = BADGE_GRADE_COLOURS[grade] || "#dce7f3";
-    const name = LensGraph.escapeXml(String(result.network && result.network.name ? result.network.name : "agent-network").slice(0, 22));
-    const label = LensGraph.escapeXml(`AgentLens Trust Score: ${score}/100 (${grade})`);
+    const name = LensGraph.escapeXml(String(result.network && result.network.name ? result.network.name : "agent-network").slice(0, 24));
+    const checked = LensGraph.checkDate(result);
+    const unverified = result.counts && Number.isFinite(result.counts.unverified) ? result.counts.unverified : 0;
+    const peer = LensGraph.peerCallPhrase(result);
+    const label = LensGraph.escapeXml(`AgentLens Trust Score: ${score}/100 (${grade}) · checked ${checked} · unverified: ${unverified} · ${peer}`);
     return [
-      `<svg xmlns="http://www.w3.org/2000/svg" width="270" height="68" viewBox="0 0 270 68" role="img" aria-label="${label}">`,
-      `  <rect x="0.5" y="0.5" width="269" height="67" rx="14" fill="#132b4f" stroke="#0b1e3a"/>`,
-      `  <circle cx="34" cy="34" r="21" fill="none" stroke="${colour}" stroke-width="4"/>`,
-      `  <text x="34" y="39.5" text-anchor="middle" font-family="system-ui,Segoe UI,sans-serif" font-size="15" font-weight="800" fill="${colour}">${grade}</text>`,
-      `  <text x="66" y="27" font-family="system-ui,Segoe UI,sans-serif" font-size="10" font-weight="600" letter-spacing="1.4" fill="#b8cce4">AGENTLENS TRUST</text>`,
-      `  <text x="66" y="48" font-family="system-ui,Segoe UI,sans-serif" font-size="16" font-weight="800" fill="#ffffff">${score}/100</text>`,
-      `  <text x="142" y="48" font-family="system-ui,Segoe UI,sans-serif" font-size="11.5" fill="#e2eaf4">${name}</text>`,
+      `<svg xmlns="http://www.w3.org/2000/svg" width="310" height="96" viewBox="0 0 310 96" role="img" aria-label="${label}">`,
+      `  <rect x="0.5" y="0.5" width="309" height="95" rx="14" fill="#132b4f" stroke="#0b1e3a"/>`,
+      `  <circle cx="36" cy="48" r="22" fill="none" stroke="${colour}" stroke-width="4"/>`,
+      `  <text x="36" y="53.5" text-anchor="middle" font-family="system-ui,Segoe UI,sans-serif" font-size="15" font-weight="800" fill="${colour}">${grade}</text>`,
+      `  <text x="70" y="24" font-family="system-ui,Segoe UI,sans-serif" font-size="10" font-weight="600" letter-spacing="1.4" fill="#b8cce4">AGENTLENS TRUST</text>`,
+      `  <text x="70" y="46" font-family="system-ui,Segoe UI,sans-serif" font-size="16" font-weight="800" fill="#ffffff">${score}/100</text>`,
+      `  <text x="146" y="46" font-family="system-ui,Segoe UI,sans-serif" font-size="11.5" fill="#e2eaf4">${name}</text>`,
+      `  <text x="70" y="66" font-family="system-ui,sans-serif" font-size="10" fill="#b8cce4">checked ${checked} · unverified: ${unverified}</text>`,
+      `  <text x="70" y="82" font-family="system-ui,sans-serif" font-size="10" fill="#b8cce4">${peer}</text>`,
       `</svg>`,
     ].join("\n");
   }

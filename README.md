@@ -1,6 +1,8 @@
-# AgentLens — Open Agentic Web Inspector & Trust Scorer
+# AgentLens — See what your browser can verify before you connect to an Open Agentic Web peer
 
-AgentLens is a community tool for the open agentic web: point it at any **Open Agentic Website**, or paste a `.network.json`, and it audits the published agent network against the Worldwide Agentic Web MVP profile (Profile 0.2 / 0.3), draws an interactive topology diagram, and gives a **Trust & Spec Score from 0 to 100 with a letter grade (A+ to F)** — plus a report you can export and a Trust Badge you can share.
+AgentLens is a community tool for the open agentic web: point it at any **Open Agentic Website**, or paste a `.network.json`, and it shows the **verification scope first** — `Manifest · Readable / Unverified / Blocked`, `Network · Readable / Unverified / Blocked`, `Peer call · Not tested / Verified / Failed` — then audits the published agent network against the Worldwide Agentic Web MVP profile (Profile 0.3), draws an interactive topology diagram, and gives a **0–100 static Trust & Spec Score with a letter grade (A+ to F)** — plus an evidence report and a Trust Badge that carries the check date, unverified count and peer-call state.
+
+The verdict never says “Conforming and clean” while any warning or unverified check remains, or before a read-only peer call has actually run. Every finding card shows the **exact URL or JSON path**, the **observation**, and **one next action**.
 
 AgentLens is also **itself a conforming Open Agentic Website**:
 
@@ -15,31 +17,33 @@ AgentLens is also **itself a conforming Open Agentic Website**:
 
 ## What it does
 
-1. **Choose a target** — this site, two built-in samples (one compliant, one deliberately flawed), SplitTrip or AgentLens’s own public URL, any public URL you approve, or a pasted `.network.json`.
-2. **Trust & Spec Score** — 17 weighted checks in five categories (see below), a verdict, and a findings list with ERROR / WARNING / UNVERIFIED / PASS marks.
-3. **Agent topology** — an accessible SVG diagram of agents, peer networks, MCP servers, site actions and tools, with call cycles highlighted. Select any node to see its role, description and an instructions excerpt.
-4. **Export** — Markdown or JSON report (asks for your approval first), and a copyable Trust Badge SVG.
-5. **Ask the AgentLens assistant** — the site’s own agent network answers in the visitor’s browser, on the visitor’s key.
+1. **Choose a target** — this site; **Endpoint Primer · Cross-origin peer (live)** at `https://endpoint-primer.pages.dev/` (the featured representative target, a real different origin); SplitTrip and AgentLens’s own public URL marked honestly as **same origin** (their CORS stays unverified); two built-in samples (one compliant, one deliberately flawed); any public URL you approve; or a pasted `.network.json`.
+2. **Verification scope, then score** — three badges above the score ring name what the browser actually verified. Below them, 17 weighted static checks in five categories (see below), an honest verdict, and finding cards with path, observation and next action.
+3. **Peer call (rule PC1, outside the static score)** — after approval, AgentLens opens a live cross-origin peer’s own action bridge in a hidden frame and calls one shared read-only action (for Endpoint Primer: `list_terms`). Success flips the badge to `Peer call · Verified` and records the origin, bridge URL, checked_at, observation and next action; failure shows `Peer call · Failed` with what to check.
+4. **Agent topology** — an accessible SVG diagram of agents, peer networks, MCP servers, site actions and tools, with call cycles highlighted. Select any node to see its role, description and an instructions excerpt.
+5. **Export** — Markdown or JSON evidence report (asks for your approval first) and a copyable Trust Badge SVG with the check date and `unverified: N`.
+6. **Ask the AgentLens assistant** — the site’s own agent network answers in the visitor’s browser, on the visitor’s key. The lead question is **“What would stop me from connecting this peer?”**
 
 ## The agent network
 
 | Agent | Role | Website tools (`website_*`) |
 | --- | --- | --- |
-| `lens_coordinator` (front agent) | Talks to the visitor, reads page state, coordinates specialists, asks approval before a remote probe | `get_lens_state`, `probe_remote_target` |
+| `lens_coordinator` (front agent) | Talks to the visitor, reads page state, coordinates specialists, asks approval before a remote probe and before one read-only peer call | `get_lens_state`, `probe_remote_target`, `call_peer_action` |
 | `spec_auditor` | Runs the static trust & spec audit and returns findings and score | `get_lens_state`, `inspect_agent_network` |
 | `graph_explainer` | Explains the topology: nodes, roles, edges, external origins, cycles | `get_lens_state`, `explain_topology` |
 | `report_publisher` | Exports the audit report after the visitor confirms | `get_lens_state`, `export_audit_report` |
 
-All five site actions are registered by `site-actions.js`, which wraps the page object (`App.page` in `js/app.js`). The dashboard buttons and the assistant call the same functions.
+All six site actions are registered by `site-actions.js`, which wraps the page object (`App.page` in `js/app.js`). The dashboard buttons and the assistant call the same functions.
 
 ### Human-in-the-loop
 
-Two actions are marked `irreversible` and always open a confirmation dialog that shows the destination and the exact arguments before anything runs; declining changes nothing:
+Three actions are marked `irreversible` and always open a confirmation dialog that shows the destination and the exact arguments before anything runs; declining sends **0 requests** to the destination origin and changes nothing:
 
 - `probe_remote_target` — contacting another origin to read its `agent-manifest.json` and network file (a plain `GET`, credentials omitted)
+- `call_peer_action` — opening the peer’s action bridge on its own origin and calling one shared read-only action (`list_terms` on Endpoint Primer); only works for a live cross-origin peer with `actions.bridge`
 - `export_audit_report` — generating and downloading a report file
 
-The page’s own “Probe URL” and “Export” buttons show the same confirmation dialog.
+The page’s own “Probe URL”, “Call one read-only peer action” and “Export” buttons show the same confirmation dialog. The dialog text and detail rows say explicitly that declining sends 0 requests; tests cover this refusal path (`tests/scope.test.mjs`).
 
 ## Scoring
 
@@ -55,7 +59,11 @@ A failed rule deducts its full weight, a warning deducts half, and checks marked
 
 Grades: **A+** 95–100 · **A** 88–94 · **B** 78–87 · **C** 68–77 · **D** 58–67 · **F** below 58.
 
-The audit is static and defensive: pasted network JSON is untrusted data, every value is type-checked and clipped, nothing is evaluated, and findings are rendered with `textContent` only.
+**Honest verdict.** `AgentLensAudit.verdictFor` reads the counts and the verification scope: `Blocked · … errors …` when anything fails, `Readable · N warnings · M unverified · peer call not tested` when warnings remain, `Files loaded · M unverified · …` when only unverified checks remain, and `Conforming and clean` only when there are 0 errors, 0 warnings, 0 unverified checks and the peer call is Verified.
+
+**Verification scope.** `result.verificationScope` records `manifest` and `network` (`readable / unverified / blocked`) and `peer_call` (`not_tested / verified / failed`, rule `PC1`, action, bridge URL, `checked_at`, observation, next action). The static JSON report also carries `caller_origin`, `target_origin`, `checked_at`, `verification_scope` and `checks` (rule id, status, category, path, observation, next_action).
+
+The audit is static and defensive: pasted network JSON is untrusted data, every value is type-checked and clipped, nothing is evaluated, and findings are rendered with `textContent` only. A live probe or peer call only runs after the visitor confirms, and declining sends 0 requests.
 
 ## Privacy and data flow
 
@@ -92,8 +100,9 @@ styles.css                 light-first navy minimal dashboard theme (navy dark v
 js/app.js                  App.page: state, auditing, probing, exports, dialogs, rendering
 js/audit.js                static audit engine: checks, score, grade, findings, topology
 js/graph.js                SVG topology diagram and Trust Badge builder
-js/report.js               Markdown / JSON report builder
-js/samples.js              built-in targets and sample networks
+js/report.js               Markdown / JSON evidence report builder
+js/peer-call.js            read-only peer call over the runtime action bridge (nsdeploy-actions-v1)
+js/samples.js              built-in targets (Endpoint Primer cross-origin, SplitTrip same-origin) and sample networks
 site.js                    boots the runtime; confirmation dialogs for irreversible actions
 site-actions.js            registers the five website_* actions
 chat-follow.js             keeps the newest chat message in view
@@ -103,7 +112,7 @@ agent-manifest.json        public manifest
 links.json                 public link map
 agent-mcp.json, .well-known/, bridge/   generated discovery and bridge files
 runtime/                   browser runtime (copied unchanged from agentify-website)
-tests/                     Node tests for the audit engine
+tests/                     Node tests (audit engine, verification scope, verdict, badge, report fields, refusal = 0 requests) and fixtures for the captured Endpoint Primer public files
 ```
 
 Rebuild the network after editing `agentlens.hocon`:
@@ -112,6 +121,8 @@ Rebuild the network after editing `agentlens.hocon`:
 node skills/agentify-website/scripts/build_network.mjs agentlens.hocon --manifest agent-manifest.json --check
 node --test "tests/*.test.mjs"
 ```
+
+20 tests pass, including the captured Endpoint Primer live files (95/A+, one `GR1` warning, honest verdict, `Peer call · Not tested` → `Peer call · Verified` after a peer call), the badge date/unverified count, the JSON evidence fields, and the refusal path (declining a probe or peer call sends 0 requests).
 
 ## Credits
 

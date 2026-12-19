@@ -21,6 +21,7 @@ class SiteActions {
     actions.register(SiteActions.inspectNetworkAction());
     actions.register(SiteActions.explainTopologyAction());
     actions.register(SiteActions.probeTargetAction());
+    actions.register(SiteActions.peerCallAction());
     actions.register(SiteActions.exportReportAction());
   }
 
@@ -30,7 +31,7 @@ class SiteActions {
   static getStateAction() {
     return {
       name: "get_lens_state",
-      description: "Read AgentLens's current state: the available target ids, the audit currently shown on the page (score, grade, verdict, counts, network facts, top findings) and reports exported in this tab. Call it before answering anything about the current audit or the targets, and again in each turn that needs it: the visitor can change the target on the page.",
+      description: "Read AgentLens's current state: the available target ids (including endpoint-primer, the live cross-origin peer), the audit currently shown on the page (verification scope for Manifest/Network/Peer call, score, grade, honest verdict, counts, network facts, top findings with path and next action, whether a peer call is available) and reports exported in this tab. Call it before answering anything about the current audit or the targets, and again in each turn that needs it: the visitor can change the target on the page.",
       effect: "read",
       inputSchema: {
         type: "object",
@@ -51,7 +52,7 @@ class SiteActions {
   static inspectNetworkAction() {
     return {
       name: "inspect_agent_network",
-      description: "Run AgentLens's static trust and spec audit on one network and return its score (0–100), grade (A+ to F), verdict and findings. Give networkJson when the visitor pasted a .network.json document: checks structure, tool references, grounded capability, prompt-injection text, covert or no-consent instructions, over-broad tool names, call cycles, private-context (sly_data) rules and embedded API keys. Or give targetId from website_get_lens_state: \"compliant\" and \"flawed\" are built-in samples, \"agentlens\" re-audits this site, \"current\" reports the audit already on the page. Remote targets (splittrip, agentlens-live) cannot be inspected here: contact them with website_probe_remote_target after the visitor approves. Omit both to report the current audit. Does not contact any other site.",
+      description: "Run AgentLens's static trust and spec audit on one network and return its verification scope, score (0–100), grade (A+ to F), honest verdict and findings. Give networkJson when the visitor pasted a .network.json document: checks structure, tool references, grounded capability, prompt-injection text, covert or no-consent instructions, over-broad tool names, call cycles, private-context (sly_data) rules and embedded API keys. Or give targetId from website_get_lens_state: \"compliant\" and \"flawed\" are built-in samples, \"agentlens\" re-audits this site, \"current\" reports the audit already on the page. Remote targets (endpoint-primer, splittrip, agentlens-live) cannot be inspected here: contact them with website_probe_remote_target after the visitor approves. Each finding returns its rule id, status, verified path, observation and one-line next action. Omit both to report the current audit. Does not contact any other site.",
       effect: "read",
       inputSchema: {
         type: "object",
@@ -133,6 +134,33 @@ class SiteActions {
 
   static probeTarget(args) {
     return App.page.probeTarget(args && typeof args === "object" ? args : {});
+  }
+
+  /**
+   * Irreversible: one approved read-only peer action on the audited peer's origin.
+   */
+  static peerCallAction() {
+    return {
+      name: "call_peer_action",
+      description: "After the visitor approves, open the audited cross-origin peer's own action bridge in a hidden frame on the peer's origin and call one shared read-only action (for example Endpoint Primer's list_terms) to verify the peer call (rule PC1). Only works when the current audit is a live cross-origin probe whose manifest publishes actions.bridge with shared read actions; returns {ok:false, reason} otherwise. The browser asks the visitor to confirm the destination origin and action first; if they decline, 0 requests are sent. Nothing about the visitor is sent. The static score does not change: the Peer call badge becomes Verified or Failed and the JSON report records the origin, URL, checked_at, observation and next action.",
+      effect: "irreversible",
+      inputSchema: {
+        type: "object",
+        properties: {
+          action: {
+            type: "string",
+            maxLength: 80,
+            description: "Optional read-only action name from the peer manifest's actions.agentTools, such as list_terms. Leave out to call the peer bridge's first shared read-only action.",
+          },
+        },
+        additionalProperties: false,
+      },
+      execute: SiteActions.callPeerAction,
+    };
+  }
+
+  static callPeerAction(args) {
+    return App.page.callPeerAction(args && typeof args === "object" ? args : {});
   }
 
   /**

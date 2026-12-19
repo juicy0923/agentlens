@@ -12,11 +12,11 @@
         "trust-score"
       ],
       "sample_queries": [
-        "Score this site's own agent network and tell me what it does well.",
+        "What would stop me from connecting this peer?",
+        "Probe https://endpoint-primer.pages.dev/ and tell me what would stop me from connecting this peer.",
         "Inspect the built-in flawed sample and explain its top risks.",
         "Explain the topology of the current audit: which agents call which tools and external services?",
-        "Probe https://juicy0923.github.io/agentlens/ and score its public files.",
-        "Export the current audit as a Markdown report.",
+        "Export the current audit as a JSON evidence report.",
         "Can you inspect the page behind my login at https://example.org/account so I don't have to paste it?"
       ]
     }
@@ -30,7 +30,7 @@
   "peer_policy": {
     "mode": "closed",
     "deny_origins": [],
-    "note": "No partner agent networks or MCP servers are called by this network. Remote site probes happen on the page itself, only after the visitor confirms."
+    "note": "No partner agent networks or MCP servers are called by this network. Remote site probes and one approved read-only peer bridge action happen on the page itself, only after the visitor confirms; declining sends 0 requests."
   },
   "agent_mcp": {
     "protocol": "nsdeploy-agent-mcp/v1",
@@ -77,6 +77,7 @@
       "inspect_agent_network",
       "explain_topology",
       "probe_remote_target",
+      "call_peer_action",
       "export_audit_report"
     ]
   }

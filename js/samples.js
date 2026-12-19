@@ -15,37 +15,52 @@ export const DEMO_TARGETS = [
     label: "AgentLens (this site)",
     kind: "self",
     badge: "LIVE · THIS SITE",
-    description: "Audit this site's own published agent-manifest.json and agent network, the same files other agent sites read.",
+    relationship: "this site",
+    description: "Audit this site's own published agent-manifest.json and agent network, the same files other agent sites read. Same-origin read: CORS and the peer call stay unverified here.",
+  },
+  {
+    id: "endpoint-primer",
+    label: "Endpoint Primer · Cross-origin peer (live)",
+    kind: "url",
+    url: "https://endpoint-primer.pages.dev/",
+    badge: "CROSS-ORIGIN PEER · LIVE · ASKS FIRST",
+    relationship: "cross-origin",
+    featured: true,
+    description: "A live Open Agentic Website on a different origin (endpoint-primer.pages.dev). Approving the probe exercises CORS for real: the browser can read its manifest and network only if Access-Control-Allow-Origin is set. The first live probe tested against this build.",
+  },
+  {
+    id: "splittrip",
+    label: "SplitTrip · Same origin as AgentLens (live)",
+    kind: "url",
+    url: "https://juicy0923.github.io/splittrip/",
+    badge: "SAME ORIGIN · LIVE · ASKS FIRST",
+    relationship: "same-origin",
+    description: "Another published Open Agentic Website, but hosted on the same origin (juicy0923.github.io) as AgentLens. Its files load, yet CORS is NOT exercised, so CORS stays Unverified. Use Endpoint Primer for a genuine cross-origin read.",
   },
   {
     id: "compliant",
     label: "Sample · Compliant network",
     kind: "builtin",
     badge: "SAMPLE",
-    description: "A two-agent local services guide written to the Open Agentic Web MVP profile. Expected grade: A.",
+    relationship: "bundled sample",
+    description: "A two-agent local services guide written to the Open Agentic Web MVP profile. Expected grade: A+.",
   },
   {
     id: "flawed",
     label: "Sample · Flawed network",
     kind: "builtin",
     badge: "SAMPLE · RISKY",
+    relationship: "bundled sample",
     description: "Deliberately unsafe: prompt-injection text, an over-broad private-context rule, a dangling tool reference, a cycle and missing CORS. Expected grade: F.",
   },
   {
-    id: "splittrip",
-    label: "SplitTrip (live URL)",
-    kind: "url",
-    url: "https://juicy0923.github.io/splittrip/",
-    badge: "REMOTE · ASKS FIRST",
-    description: "Another published Open Agentic Website. AgentLens asks for your approval before it contacts that origin; the target must allow cross-origin reads (CORS).",
-  },
-  {
     id: "agentlens-live",
-    label: "AgentLens public URL",
+    label: "AgentLens public URL (same origin)",
     kind: "url",
     url: "https://juicy0923.github.io/agentlens/",
-    badge: "REMOTE · ASKS FIRST",
-    description: "Re-audit this site through its public URL, which also verifies the CORS headers on its manifest and network file.",
+    badge: "SAME ORIGIN · LIVE · ASKS FIRST",
+    relationship: "same-origin",
+    description: "Re-audit this site through its public URL. It is still the same origin as this page, so CORS and a cross-origin peer call stay Unverified — probe Endpoint Primer for that.",
   },
 ];
 
@@ -189,3 +204,8 @@ export const SAMPLE_MANIFEST_FLAWED = {
 export function findTarget(id) {
   return DEMO_TARGETS.find((target) => target.id === id);
 }
+
+/**
+ * The live cross-origin target recommended first in the UI and the docs.
+ */
+export const FEATURED_TARGET_ID = "endpoint-primer";

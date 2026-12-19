@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="AgentLens — Open Agentic Web Inspector & Trust Scorer. Audit any Open Agentic Website's agent network against the MVP profile, draw its topology, and score its trust from 0 to 100.">
+    <meta name="description" content="AgentLens — See what your browser can verify before you connect to an Open Agentic Web peer. Verification scope first, then a 0–100 static score with URL/JSON path, observation and next action for every finding.">
     <title>AgentLens · Open Agentic Web Inspector &amp; Trust Scorer</title>
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="styles.css">
@@ -38,12 +38,13 @@
     <main id="top">
       <section class="hero" aria-labelledby="hero-title">
         <p class="eyebrow">OPEN AGENTIC WEB CHALLENGE · COMMUNITY TOOL</p>
-        <h1 id="hero-title">Inspect any Open Agentic Website.<br><span>Score its trust.</span></h1>
-        <p class="lede">AgentLens reads a site's published <code>agent-manifest.json</code> and agent network, audits them against the Worldwide Agentic Web MVP profile, draws the agent topology, and gives a 0–100 Trust &amp; Spec Score with a shareable badge.</p>
+        <h1 id="hero-title">See what your browser can verify<br><span>before you connect to a peer.</span></h1>
+        <p class="lede tagline"><strong>See what your browser can verify before you connect to an Open Agentic Web peer.</strong> AgentLens reads a site's published <code>agent-manifest.json</code> and agent network, shows the verification scope first — <code>Manifest · Readable</code>, <code>Network · Readable</code>, <code>Peer call · Not tested</code> — and only then the 0–100 static score. Every finding carries the exact URL or JSON path, what was observed, and one next action.</p>
         <ul class="hero-chips" aria-label="Properties of this site">
           <li>This site is itself a conforming Open Agentic Website</li>
-          <li>Runs entirely in your browser</li>
-          <li>No server, no account, no tracking</li>
+          <li>Cross-origin demo target: Endpoint Primer (endpoint-primer.pages.dev)</li>
+          <li>Evidence first: path · observation · next action</li>
+          <li>Runs entirely in your browser · no server, no account, no tracking</li>
         </ul>
       </section>
 
@@ -52,7 +53,7 @@
           <span class="step">01</span>
           <h2 id="inspect-title">Choose a target</h2>
         </div>
-        <p class="section-note">Audit this site, try the built-in samples, or point AgentLens at another public site. Remote probes ask for your approval first and run as a plain browser <code>GET</code>.</p>
+        <p class="section-note">Start with <strong>Endpoint Primer · Cross-origin peer</strong> (a live site on another origin: <code>endpoint-primer.pages.dev</code>) to see a genuine cross-origin read with CORS verified. SplitTrip is also live but sits on the <strong>same origin</strong> as AgentLens, so its CORS stays unverified — the card says so. Remote probes ask for your approval first and run as plain browser <code>GET</code> requests; if you decline, <strong>0 requests</strong> are sent to the destination origin.</p>
         <div id="target-cards" class="target-grid" role="group" aria-label="Built-in targets"></div>
 
         <div class="custom-targets">
@@ -64,7 +65,7 @@
               <input id="url-input" type="url" inputmode="url" autocomplete="off" placeholder="https://example.org/ or https://example.org/agentlens">
               <button type="submit" class="primary-button">Probe URL</button>
             </div>
-            <p class="muted small">AgentLens asks you to confirm each destination origin before contacting it. Nothing about you is sent.</p>
+            <p class="muted small">AgentLens asks you to confirm each destination origin before contacting it. Nothing about you is sent. If you decline, 0 requests go to that origin.</p>
           </form>
 
           <form id="paste-form" class="custom-card" novalidate>
@@ -77,6 +78,7 @@
         </div>
 
         <p id="status-line" class="status-line" role="status" aria-live="polite">Loading this site's published agent network…</p>
+        <div id="probe-scope" class="probe-scope" hidden aria-live="polite"></div>
       </section>
 
       <section id="empty-state" class="panel empty-state" hidden>
@@ -92,12 +94,17 @@
         <div class="score-grid">
           <div class="score-card">
             <p class="target-head"><strong id="target-label">—</strong><span id="target-meta" class="muted small"></span></p>
+            <div id="scope-badges" class="scope-badges" role="group" aria-label="Verification scope: what the browser verified before the score"></div>
             <div class="ring-wrap">
               <svg id="score-ring" role="img" aria-label="Score"></svg>
             </div>
             <p id="verdict" class="verdict"></p>
             <div id="counts" class="counts"></div>
             <div id="transport-chips" class="transport-chips"></div>
+            <div id="peer-call" class="peer-call" hidden>
+              <button id="peer-call-button" type="button" class="secondary-button" hidden>Call one read-only peer action</button>
+              <p id="peer-call-note" class="muted small"></p>
+            </div>
           </div>
           <div class="facts-card">
             <h3>Network facts</h3>
@@ -110,7 +117,7 @@
 
         <div class="report-actions">
           <h3 class="subhead">Export</h3>
-          <p class="muted">Reports are generated in your browser and downloaded to your device. Exporting asks for your approval first.</p>
+          <p class="muted">Reports are generated in your browser and downloaded to your device. Exporting asks for your approval first. The JSON report carries reusable evidence: <code>caller_origin</code>, <code>target_origin</code>, <code>checked_at</code>, <code>verification_scope</code> (manifest, network, peer_call) and <code>checks</code> with each rule's status, path, observation and next action.</p>
           <div class="button-row">
             <button id="export-md" type="button" class="primary-button">Export Markdown report</button>
             <button id="export-json" type="button" class="secondary-button">Export JSON report</button>
@@ -131,7 +138,7 @@
         </div>
 
         <h3 class="subhead">Trust Badge</h3>
-        <p class="muted">A compact SVG badge for a README or a footer. Copy the SVG source and paste it anywhere.</p>
+        <p class="muted">A compact SVG badge for a README or a footer. It carries the check date, the number of unverified checks and the peer-call state, so it never claims more than the browser verified. Copy the SVG source and paste it anywhere.</p>
         <div class="badge-row">
           <div id="badge-preview" class="badge-preview" aria-hidden="true"></div>
           <button id="copy-badge" type="button" class="secondary-button">Copy badge SVG</button>
@@ -145,8 +152,8 @@
           <span class="step">04</span>
           <h2 id="assistant-heading">Ask the AgentLens assistant</h2>
         </div>
-        <p>This site's own agent network — <code>lens_coordinator</code> with <code>spec_auditor</code>, <code>graph_explainer</code> and <code>report_publisher</code> — runs in your browser. Ask it to score a network, explain the diagram, probe a public site after your approval, or export the report.</p>
-        <p class="assistant-note">Your messages and the data the assistant reads go to the LLM provider you choose in ⚙ AI model settings. Your key stays in this browser and is sent only to that router — never to a probed site. Anything that contacts another origin or writes a report asks you first.</p>
+        <p>This site's own agent network — <code>lens_coordinator</code> with <code>spec_auditor</code>, <code>graph_explainer</code> and <code>report_publisher</code> — runs in your browser. Ask it the lead question: <strong>“What would stop me from connecting this peer?”</strong> <code>lens_coordinator</code> asks your approval before a remote probe (<code>website_probe_remote_target</code>) and before one read-only peer call (<code>website_call_peer_action</code>); <code>spec_auditor</code> answers from <code>website_inspect_agent_network</code> with rule IDs, statuses, verified paths and next actions. It also explains the diagram and exports the report.</p>
+        <p class="assistant-note">Your messages and the data the assistant reads go to the LLM provider you choose in ⚙ AI model settings. Your key stays in this browser and is sent only to that router — never to a probed site. Anything that contacts another origin or writes a report asks you first; declining sends 0 requests.</p>
         <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load. The dashboard above still works without it.</p>
         <div id="agent-app">
           <div data-ns-slot="header"></div>
@@ -161,11 +168,11 @@
         </div>
         <div class="query-chips" role="group" aria-label="Sample questions">
           <p class="muted small">Try a question — it fills the message box above; you press Enter:</p>
-          <button type="button" class="query-chip" data-query="Score this site's own agent network and tell me what it does well.">Score this site's network</button>
+          <button type="button" class="query-chip query-chip-lead" data-query="What would stop me from connecting this peer?">What would stop me from connecting this peer?</button>
+          <button type="button" class="query-chip" data-query="Probe https://endpoint-primer.pages.dev/ and tell me what would stop me from connecting this peer.">Probe Endpoint Primer (cross-origin)</button>
           <button type="button" class="query-chip" data-query="Inspect the built-in flawed sample and explain its top risks.">Inspect the flawed sample</button>
           <button type="button" class="query-chip" data-query="Explain the topology of the current audit: which agents call which tools and external services?">Explain the topology</button>
-          <button type="button" class="query-chip" data-query="Probe https://juicy0923.github.io/agentlens/ and score its public files.">Probe AgentLens's public URL</button>
-          <button type="button" class="query-chip" data-query="Export the current audit as a Markdown report.">Export a Markdown report</button>
+          <button type="button" class="query-chip" data-query="Export the current audit as a JSON evidence report.">Export a JSON evidence report</button>
         </div>
       </section>
 
@@ -175,6 +182,7 @@
           <h2 id="how-title">How the score works</h2>
         </div>
         <p class="section-note">The static audit checks 17 rules in five categories, weighted to 100. A failed rule deducts its full weight, a warning deducts half, and checks marked <em>unverified</em> (such as CORS on a same-origin or pasted network) deduct nothing but are named in the report.</p>
+        <p class="section-note"><strong>Verification scope comes first.</strong> Above the score ring AgentLens always shows three badges — <code>Manifest · Readable / Unverified / Blocked</code>, <code>Network · Readable / Unverified / Blocked</code> and <code>Peer call · Not tested / Verified / Failed</code>. The verdict never says “Conforming and clean” while any warning or unverified check remains, or before a read-only peer call has actually run. Rule <strong>PC1 (Peer call)</strong> sits outside the 0–100 static score: it reads the peer's action bridge on the peer's own origin, calls one shared read-only action after your approval, and records the origin, URL, time, observation and next action.</p>
         <div class="table-wrap">
           <table>
             <thead><tr><th scope="col">Category</th><th scope="col">Weight</th><th scope="col">What it checks</th></tr></thead>
@@ -189,12 +197,13 @@
         </div>
         <p class="muted">Grades: <strong>A+</strong> 95–100 · <strong>A</strong> 88–94 · <strong>B</strong> 78–87 · <strong>C</strong> 68–77 · <strong>D</strong> 58–67 · <strong>F</strong> below 58. See the <a href="https://github.com/cognizant-ai-labs/agentic-web/blob/main/docs/worldwide_agentic_web_mvp_spec.md" rel="noopener">MVP profile</a> and the official <a href="https://github.com/cognizant-ai-labs/agentic-web/blob/main/conformance/README.md" rel="noopener">conformance check</a>.</p>
         <p class="muted">AgentLens is itself a conforming Open Agentic Website: its manifest is at <a href="./agent-manifest.json">agent-manifest.json</a> and its network URL is <code>https://juicy0923.github.io/agentlens/agentlens</code>. Run the official check on it: <code>node conformance/check_site.mjs https://juicy0923.github.io/agentlens/</code>.</p>
+        <p class="muted">Cross-origin example: <a href="https://endpoint-primer.pages.dev/" rel="noopener">Endpoint Primer</a> publishes <code>agent-manifest.json</code> and <code>endpoint_primer.network.json</code> with <code>Access-Control-Allow-Origin: *</code> and shares two read-only actions (<code>list_terms</code>, <code>explain_term</code>) through its action bridge.</p>
       </section>
     </main>
 
     <footer>
-      <p><strong>AgentLens</strong> — Open Agentic Web Inspector &amp; Trust Scorer · built for the Open Agentic Web Challenge.</p>
-      <p class="muted small">AgentLens is a static site. Audits and reports live in your browser tab only. The assistant follows the Open Agentic Web profile: your LLM key stays in this browser, actions that cannot be undone ask for your confirmation, and remote probes send nothing but a plain <code>GET</code>.</p>
+      <p><strong>AgentLens</strong> — See what your browser can verify before you connect to an Open Agentic Web peer · built for the Open Agentic Web Challenge.</p>
+      <p class="muted small">AgentLens is a static site. Audits and reports live in your browser tab only. The assistant follows the Open Agentic Web profile: your LLM key stays in this browser, actions that cannot be undone ask for your confirmation, remote probes send nothing but a plain <code>GET</code>, and declining any dialog sends 0 requests to the destination origin.</p>
     </footer>
   </body>
 </html>

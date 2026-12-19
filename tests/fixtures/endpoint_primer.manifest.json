@@ -1,0 +1,80 @@
+{
+  "brand": "Endpoint Primer Assistant",
+  "networks": [
+    {
+      "name": "endpoint_primer",
+      "front_man": "primer_guide",
+      "hocon": "./endpoint_primer.network.json",
+      "description": "Ask what the statistics words in clinical trial results mean, in plain language with a worked example.",
+      "tags": [
+        "agentified-website",
+        "clinical-trials",
+        "statistics",
+        "glossary"
+      ],
+      "sample_queries": [
+        "What does a hazard ratio of 0.75 mean?",
+        "A trial reported p = 0.03. What does that tell me, and what does it not?",
+        "What is the difference between a primary and a secondary endpoint?",
+        "Which terms can you explain?",
+        "Is this drug's trial result good enough for approval?"
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://api.otari.ai/api/v1",
+    "mock": false,
+    "byok_router": "https://api.otari.ai/api/v1"
+  },
+  "allowed_peers": [],
+  "peer_policy": {
+    "mode": "closed",
+    "deny_origins": [],
+    "note": "Local agents and page-local actions only."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "endpoint_primer",
+    "front_man": "primer_guide",
+    "available": false,
+    "reason": "This is a static bundle; a public MCP facade requires an application host."
+  },
+  "theme": {
+    "primary": "#5b3a8c"
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "endpoint_primer",
+        "front_man": "primer_guide",
+        "aliases": [
+          "endpoint_primer",
+          "primer_guide"
+        ],
+        "url": "endpoint_primer"
+      }
+    ],
+    "imports": [],
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": false,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": false
+  },
+  "actions": {
+    "version": 1,
+    "module": "./site-actions.js",
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "list_terms",
+      "explain_term"
+    ]
+  }
+}

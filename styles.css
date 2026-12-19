@@ -289,7 +289,8 @@ main { max-width: 1180px; margin: 0 auto; padding: 24px 24px 48px; }
   color: var(--fg);
 }
 .hero h1 span { color: var(--accent); }
-.lede { max-width: 720px; font-size: 1.08rem; color: var(--muted); margin: 0 0 22px; line-height: 1.65; }
+.lede { max-width: 760px; font-size: 1.08rem; color: var(--muted); margin: 0 0 22px; line-height: 1.65; }
+.lede.tagline strong { color: var(--fg); font-weight: 700; }
 .hero-chips { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 0; }
 .hero-chips li {
   font-size: 0.82rem;
@@ -368,6 +369,19 @@ main { max-width: 1180px; margin: 0 auto; padding: 24px 24px 48px; }
 .target-label { font-weight: 700; font-size: 1.02rem; letter-spacing: -0.02em; }
 .target-desc { font-size: 0.86rem; color: var(--muted); line-height: 1.55; }
 .target-url { font-family: var(--mono); font-size: 0.72rem; color: var(--accent-2); overflow-wrap: anywhere; }
+.target-relation {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+.target-card-featured {
+  border-color: var(--accent);
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+.target-card-featured .target-badge { background: var(--primary); color: var(--on-primary); }
+.target-card[data-relation="same-origin"] .target-badge { background: var(--unverified-soft); color: var(--unverified); }
 
 .custom-targets {
   display: grid;
@@ -451,6 +465,17 @@ button:focus-visible, a:focus-visible {
 .status-line[data-kind="error"] { border-color: transparent; background: var(--bad-soft); color: var(--bad); font-weight: 600; }
 .status-line[data-kind="info"] { border-color: var(--line); }
 
+.probe-scope {
+  margin-top: 14px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--bad);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+.probe-scope h3 { margin: 0 0 10px; font-size: 0.98rem; font-weight: 700; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.probe-scope-reason { margin: 10px 0 4px; font-size: 0.88rem; color: var(--fg); overflow-wrap: anywhere; }
+
 /* ------------------------------------------------------------------ report */
 
 .score-grid {
@@ -508,6 +533,44 @@ button:focus-visible, a:focus-visible {
   color: var(--muted);
 }
 
+/* Verification scope: what the browser verified, shown above the score ring. */
+.scope-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: center;
+  margin: 10px 0 2px;
+}
+.scope-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  letter-spacing: -0.01em;
+}
+.scope-badge::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.9;
+}
+.scope-status-readable,
+.scope-status-verified { background: var(--navy-soft); color: var(--accent); }
+.scope-status-unverified,
+.scope-status-not_tested { background: var(--unverified-soft); color: var(--unverified); }
+.scope-status-blocked,
+.scope-status-failed { background: var(--bad-soft); color: var(--bad); }
+
+.peer-call { margin-top: 14px; text-align: center; }
+.peer-call button { margin-bottom: 6px; }
+.peer-call p { margin: 4px 0 0; overflow-wrap: anywhere; }
+
 .facts-card h3 { margin: 0 0 14px; font-size: 1rem; font-weight: 700; letter-spacing: -0.02em; }
 .facts { display: grid; grid-template-columns: minmax(90px, auto) minmax(0, 1fr); gap: 9px 14px; margin: 0; font-size: 0.88rem; }
 .facts dt { color: var(--muted); }
@@ -541,8 +604,26 @@ button:focus-visible, a:focus-visible {
 .sev-pass { background: var(--navy-soft); color: var(--accent); }
 .finding-id { font-family: var(--mono); font-size: 0.76rem; color: var(--muted-2); font-weight: 600; }
 .finding-title { font-weight: 700; font-size: 0.96rem; letter-spacing: -0.01em; }
-.finding-detail { margin: 6px 0 4px; font-size: 0.9rem; color: var(--fg); overflow-wrap: anywhere; }
-.finding-cat { font-size: 0.76rem; color: var(--muted-2); }
+.finding-detail { margin: 0; font-size: 0.9rem; color: var(--fg); overflow-wrap: anywhere; }
+.finding-cat { display: inline-block; margin-top: 8px; font-size: 0.76rem; color: var(--muted-2); }
+.finding-evidence {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 10px 0 2px;
+  font-size: 0.86rem;
+}
+.finding-evidence dt {
+  color: var(--muted-2);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding-top: 2px;
+}
+.finding-evidence dd { margin: 0; overflow-wrap: anywhere; }
+.finding-path code { font-size: 0.78rem; padding: 2px 6px; word-break: break-all; }
+.finding-next { color: var(--fg); font-weight: 600; }
 
 .report-actions { margin-top: 6px; }
 .button-row { display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
@@ -609,7 +690,8 @@ button:focus-visible, a:focus-visible {
   font-weight: 800;
   font-size: 0.95rem;
 }
-.badge-text { font-weight: 700; font-size: 0.9rem; }
+.badge-text { display: flex; flex-direction: column; gap: 2px; font-weight: 700; font-size: 0.9rem; }
+.badge-meta { font-family: var(--mono); font-weight: 500; font-size: 0.68rem; color: var(--badge-muted); }
 .code-box { width: 100%; margin-top: 4px; font-family: var(--mono); font-size: 0.78rem; }
 
 table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
@@ -654,6 +736,8 @@ footer {
   transition: background 120ms ease;
 }
 .query-chip:hover { background: var(--navy-soft-2); color: var(--accent); }
+.query-chip-lead { background: var(--primary); color: var(--on-primary); }
+.query-chip-lead:hover { background: var(--primary-hover); color: var(--on-primary); }
 
 /* Runtime theming variables and layout (adapted from the agentify-website template). */
 #agent-app {
@@ -799,6 +883,9 @@ dialog p { margin: 0 0 8px; }
   .lede { font-size: 1rem; }
   dialog.assistant-review,
   dialog.lens-review { width: 92%; padding: 20px; }
+  .finding-evidence { grid-template-columns: 1fr; gap: 0; }
+  .finding-evidence dt { margin-top: 6px; }
+  .scope-badges { justify-content: flex-start; }
   dialog.assistant-review dl,
   dialog.lens-review dl { grid-template-columns: 1fr; gap: 0; }
   dialog.assistant-review dd,

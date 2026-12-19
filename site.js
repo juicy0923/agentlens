@@ -16,7 +16,7 @@ export class AssistantMount {
   /**
    * The first chat message once the visitor has a key: what the assistant can do here.
    */
-  static GREETING = "I can audit any Open Agentic Web network, explain its agent topology, and export the report or a Trust Badge for you. Ask me to score this site, inspect the built-in samples, or explain the diagram.";
+  static GREETING = "Ask me: \"What would stop me from connecting this peer?\" I show what your browser verified first — Manifest, Network and Peer call — then the 0–100 static score with each finding's path, observation and next action. I can probe a public site and call one read-only peer action after your approval, explain the topology, and export the report or a Trust Badge.";
 
   /**
    * The confirmation dialog's words for each irreversible action.
@@ -24,9 +24,15 @@ export class AssistantMount {
   static DIALOGS = {
     "probe_remote_target": {
       title: "Contact this site?",
-      sentence: "AgentLens will send one read-only GET request to this origin for its agent-manifest.json and the network file it names. Nothing about you is sent.",
+      sentence: "AgentLens will send one read-only GET request to this origin for its agent-manifest.json and the network file it names. Nothing about you is sent. If you decline, 0 requests are sent to the destination origin and nothing is fetched.",
       confirm: "Fetch and audit",
       decline: "Don't contact it",
+    },
+    "call_peer_action": {
+      title: "Call one read-only peer action?",
+      sentence: "AgentLens will open the audited peer's action bridge on its own origin in a hidden frame and call one shared read-only action to verify the peer call. Only that action call is sent — nothing about you. If you decline, 0 requests are sent to the peer origin and the Peer call badge stays Not tested.",
+      confirm: "Call read-only action",
+      decline: "Don't call it",
     },
     "export_audit_report": {
       title: "Export this audit report?",
@@ -198,6 +204,9 @@ export class AssistantMount {
   static reviewDetails(action, args) {
     if (action === "probe_remote_target") {
       return App.page.probeDetails(args || {});
+    }
+    if (action === "call_peer_action") {
+      return App.page.peerCallDetails(args || {});
     }
     if (action === "export_audit_report") {
       return App.page.exportDetails(args || {});
