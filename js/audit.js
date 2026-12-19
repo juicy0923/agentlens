@@ -369,8 +369,12 @@ export class AgentLensAudit {
       context.blocked = true;
       return;
     }
+    const modelAgents = agents.filter((agent) => typeof agent.class !== "string" && typeof agent.toolbox !== "string").length;
+    const toolEntries = agents.length - modelAgents;
     push({ id: "ST1", category: "structure", title: "Network document parses as an agent network", weight: 8, status: "pass",
-      detail: `JSON object with ${agents.length} named ${agents.length === 1 ? "agent" : "agents"}.` });
+      detail: toolEntries
+        ? `JSON object with ${modelAgents} model ${modelAgents === 1 ? "agent" : "agents"} and ${toolEntries} coded or toolbox ${toolEntries === 1 ? "tool" : "tools"}.`
+        : `JSON object with ${modelAgents} named ${modelAgents === 1 ? "agent" : "agents"}.` });
 
     // ST2: unique names and descriptions.
     const seen = new Set();
@@ -873,8 +877,13 @@ export class AgentLensAudit {
         if (classified.kind === "agent") {
           addEdge(from, `agent:${classified.name}`, "delegate");
         } else if (classified.kind === "coded" || classified.kind === "toolbox") {
-          addNode(`tool:${classified.name}`, { label: LensText.clip(classified.name, 34), kind: classified.kind, role: classified.kind === "coded" ? "coded tool" : "toolbox tool", description: "Defined in the network.", instructions: "", tools: 0 });
-          addEdge(from, `tool:${classified.name}`, "tool");
+          // Coded and toolbox tools are defined in the network's tools list, so they
+          // already have a node. Fall back to a fresh node when one is referenced only.
+          const id = `agent:${classified.name}`;
+          if (!nodes.has(id)) {
+            addNode(id, { label: LensText.clip(classified.name, 34), kind: classified.kind, role: classified.kind === "coded" ? "coded tool" : "toolbox tool", description: "Defined in the network.", instructions: "", tools: 0 });
+          }
+          addEdge(from, id, "tool");
         } else if (classified.kind === "action") {
           const short = classified.name.replace(/^(website_|site_action_|site_action:|action:)/, "");
           addNode(`action:${classified.name}`, { label: LensText.clip(short, 34), kind: "action", role: "site action", description: `Site action ${LensText.clip(classified.name, 60)} registered by the page.`, instructions: "", tools: 0 });

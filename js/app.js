@@ -433,11 +433,14 @@ export class LensPage {
     const segments = url.pathname.split("/").filter(Boolean);
     let networkName = null;
     let basePath = url.pathname;
-    if (segments.length && !segments[segments.length - 1].includes(".")) {
+    if (url.pathname.endsWith("/")) {
+      // A folder URL: the site base itself.
+      basePath = url.pathname;
+    } else if (segments.length && !segments[segments.length - 1].includes(".")) {
       // A network URL: the last path part is the network name (profile §3.2).
       networkName = decodeURIComponent(segments[segments.length - 1]);
       basePath = "/" + segments.slice(0, -1).join("/") + (segments.length > 1 ? "/" : "");
-    } else if (!basePath.endsWith("/")) {
+    } else {
       basePath = basePath.slice(0, basePath.lastIndexOf("/") + 1);
     }
     const base = new URL(basePath, url.origin + "/");
@@ -551,10 +554,20 @@ export class LensPage {
     try {
       parsed = new URL(url);
     } catch {
-      return { refusal: `"${String(url).slice(0, 80)}" is not a valid URL. Give a full http(s) URL, such as https://example.org/.` };
+      // Show the value the assistant sent anyway: the visitor decides, and an
+      // unusable URL is refused with a clear reason after they confirm.
+      return {
+        "Target URL": url || "(empty)",
+        "Destination origin": "(not a valid http(s) URL — it will be refused)",
+        "What is sent": "Nothing unless you approve; an invalid URL sends nothing",
+      };
     }
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-      return { refusal: "Only http and https URLs can be probed." };
+      return {
+        "Target URL": parsed.href,
+        "Destination origin": "(unsupported scheme — it will be refused)",
+        "What is sent": "Nothing unless you approve; an unsupported scheme sends nothing",
+      };
     }
     let manifestUrl = "";
     try {
@@ -1128,6 +1141,10 @@ export class App {
 
 if (typeof document !== "undefined") {
   App.page = App.start(document);
+  if (typeof window !== "undefined") {
+    // Exposed for the page's own console checks and tests, like the runtime's window.__nsweb.
+    window.__agentlens = App.page;
+  }
   App.page.start().catch((error) => {
     console.error("AgentLens start failed", error);
     App.page.setStatus("AgentLens could not finish loading. Reload the page to try again.", "error");

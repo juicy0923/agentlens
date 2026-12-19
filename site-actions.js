@@ -120,8 +120,8 @@ class SiteActions {
         properties: {
           url: {
             type: "string",
-            format: "uri",
-            description: "The full http(s) URL of the site folder or network the visitor wants checked.",
+            maxLength: 2048,
+            description: "The full http(s) URL of the site folder or network the visitor wants checked, such as https://example.org/ or https://example.org/agentlens.",
           },
         },
         required: ["url"],
