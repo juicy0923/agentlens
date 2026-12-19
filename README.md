@@ -122,6 +122,35 @@ The same `quote_plan` flow was verified live between two **different HTTPS origi
   (pretty URLs); the frame still loads the runtime bridge and registers as `peer_call.Verified`. The evidence is
   kept with the submission package (`agentlens-submission/V3_VERIFICATION.md`, screenshots `11-…`, `12-…`).
 
+### One-click SplitTrip · Cloudflare Pages card (live check, 2026-12-19)
+
+`SplitTrip · Cloudflare Pages · Cross-origin peer (live)` (`https://splittrip-open-agentic.pages.dev/`) is a built-in
+featured target card in the target grid, right after **Endpoint Primer · Cross-origin peer (live)** and next to the
+same-origin SplitTrip GitHub Pages card. The card carries a preset read-only peer call — `quote_plan` with
+`scenarioId: "tokyo_osaka_split"`, `transitId: "nozomi_205"`, `stayId: "namba_river_hotel"`, `splitMode: "equal"` —
+and prints it on the card (`One click after approval: read-only quote_plan (…)`). One click on the card asks for the
+probe; after the audit succeeds, a second confirmation offers that read-only `quote_plan` call. The page's
+`Call quote_plan · one click (read-only)` button repeats the same preset, and an explicit argument such as an
+alternative `stayId` overrides just that field.
+
+Verified live on `https://juicy0923.github.io/agentlens/` (commit `230c830`) in headless Chrome
+(`scratch_agentlens/v3/live_oneclick_card.mjs`, **25/25 PASS**, 0 page or console errors; evidence in
+`scratch_agentlens/v3/live-oneclick-out/result.json` + screenshots `oneclick-00…02`):
+
+- Target grid: the new card is featured, cross-origin, shows the preset arguments, sits after Endpoint Primer and next to
+  SplitTrip GitHub Pages; the Endpoint Primer card and the same-origin SplitTrip card are unchanged.
+- One card click (`chooseTarget("splittrip-cloudflare")`) produced exactly two confirmations — probe (`Contact this
+  site?`, destination origin `https://splittrip-open-agentic.pages.dev`, next step named) then the read-only call
+  (`Call one read-only peer action?`, `Action: quote_plan — read-only`, exact preset arguments).
+- Probe → **100/100 (A+)**, 0 errors · 0 warnings · 0 unverified; bridge URL
+  `https://splittrip-open-agentic.pages.dev/bridge/action-bridge.html` → **`Bridge call · Verified (quote_plan)`**
+  (succeeded, 335 ms) **and** **`Plan · Over budget`** (`A is ¥1,237 over budget`; alternatives shown) at the same time;
+  scope badges `Manifest · Readable`, `Network · Readable`, `Peer call · Verified (quote_plan)`; bridge iframe removed and
+  security log empty.
+- Peer-call button with no arguments called `quote_plan` with the preset; calling with `{action: "quote_plan", stayId:
+  "shinsekai_guesthouse"}` kept the preset's other fields and updated the business result to **`Plan · Ready to lock`**
+  (`canLock: true · total ¥73,310`); the static score stayed **100**.
+
 ## Files
 
 ```text
