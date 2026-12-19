@@ -149,7 +149,7 @@ export class LensPage {
         dataset: {
           target: target.id,
           relation: target.relationship || "target",
-          preset: target.peerCall ? target.peerCall.action : null,
+          ...(target.peerCall ? { preset: target.peerCall.action } : {}),
         },
       });
       card.append(
