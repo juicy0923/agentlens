@@ -14,10 +14,11 @@ AgentLens is also **itself a conforming Open Agentic Website**:
 - **Live site:** https://juicy0923.github.io/agentlens/
 - **Network URL:** https://juicy0923.github.io/agentlens/agentlens
 - **Repository:** https://github.com/juicy0923/agentlens
+- **Live cross-origin SplitTrip peer (Cloudflare Pages, a separate HTTPS origin):** https://splittrip-open-agentic.pages.dev/ — probed from this site and called through its read-only `quote_plan` bridge on 2026-12-19 (see *Live dual-HTTPS-origin check* below)
 
 ## What it does
 
-1. **Choose a target** — this site; **Endpoint Primer · Cross-origin peer (live)** at `https://endpoint-primer.pages.dev/` (the featured representative target, a real different origin); SplitTrip and AgentLens’s own public URL marked honestly as **same origin** (their CORS stays unverified); two built-in samples (one compliant, one deliberately flawed); any public URL you approve; or a pasted `.network.json`.
+1. **Choose a target** — this site; **Endpoint Primer · Cross-origin peer (live)** at `https://endpoint-primer.pages.dev/` (the featured representative target, a real different origin); SplitTrip and AgentLens’s own public URL marked honestly as **same origin** (their CORS stays unverified); two built-in samples (one compliant, one deliberately flawed); any public URL you approve; or a pasted `.network.json`. SplitTrip is also deployed on Cloudflare Pages at `https://splittrip-open-agentic.pages.dev/` — enter that URL to audit it as a real cross-origin peer (`quote_plan` is shared there through the same read-only bridge).
 2. **Verification scope, then score** — three badges above the score ring name what the browser actually verified. Below them, 17 weighted static checks in five categories (see below), an honest verdict, and finding cards with path, observation and next action.
 3. **Peer call (rule PC1, outside the static score)** — after approval, AgentLens opens a live cross-origin peer’s own action bridge in a hidden frame and calls one shared read-only action (for Endpoint Primer: `list_terms`; for a SplitTrip-style peer: `quote_plan` with `scenarioId` and optional `transitId`, `stayId`, `splitMode`). Every bridge `message` is checked strictly: `event.source === iframe.contentWindow`, `event.origin === approvedOrigin`, and `data.requestId === currentRequestId`. A mismatch is ignored or rejected at once (fail closed) and written to the security log — it is never shown as Verified. The bridge layer and the business layer are displayed side by side: for example `Bridge call · Verified (quote_plan)` and `Plan · Over budget` (`A is ¥1,237 over budget`, with the two alternatives) at the same time; re-querying with an alternative can update the business result to `Plan · Ready to lock`. `Verified` appears only when the approved read-only action returned a valid result; an action the peer refuses shows `Bridge call · Refused`. The static score never changes.
 4. **Agent topology** — an accessible SVG diagram of agents, peer networks, MCP servers, site actions and tools, with call cycles highlighted. Select any node to see its role, description and an instructions excerpt.
@@ -98,6 +99,29 @@ The published files pass the Stage 1 file checks (S1, S2, M1–M5, L1, N1–N12,
 
 `tests/fixtures/splittrip_mock/` is a small SplitTrip-style peer that shares **only** a read-only `quote_plan` bridge action (`scenarioId`, optional `transitId`, `stayId`, `splitMode`) and returns `canLock: false` with `A is ¥1,237 over budget` for Namba River Hotel + equal, and `canLock: true` for the switch-stays alternative (Shin-Imamiya Inn). Serve this folder on a second loopback origin (`127.0.0.1:8089`) with CORS and the `runtime/` folder from this site at `/runtime/`, serve this site on `127.0.0.1:8088`, then probe `http://127.0.0.1:8089/` and call `quote_plan`. The bridge `callerOrigins` allows `http://127.0.0.1:8088` (and `8188` fallback) and `https://juicy0923.github.io`. The node tests cover the same bridge protocol with an in-memory fake bridge; the Chrome dual-origin run is kept in `scratch_agentlens/v3/dual_origin_test.mjs` and was 28/28 PASS.
 
+### Live dual-HTTPS-origin check (GitHub Pages ↔ Cloudflare Pages, 2026-12-19)
+
+The same `quote_plan` flow was verified live between two **different HTTPS origins** in headless Chrome
+(`scratch_agentlens/v3/live_dual_origin_pages.mjs`, **28/28 PASS**, 0 page or console errors):
+
+- Caller: `https://juicy0923.github.io/agentlens/` (this site, GitHub Pages, v3 commit `21b54fb`).
+  Target: `https://splittrip-open-agentic.pages.dev/` (SplitTrip v3, Cloudflare Pages direct upload).
+- Probe: a cross-origin read of `agent-manifest.json` and `splittrip.network.json` succeeded → **100/100 (A+)**, 0 errors,
+  0 warnings, 0 unverified, 17 passed, `Manifest · Readable`, `Network · Readable`,
+  `Peer call · Not tested`; manifest bridge URL resolved to `https://splittrip-open-agentic.pages.dev/bridge/action-bridge.html`.
+- Approved `quote_plan` `{scenarioId: "tokyo_osaka_split", transitId: "nozomi_205", stayId: "namba_river_hotel", splitMode: "equal"}`
+  → **`Bridge call · Verified (quote_plan)`** (`execution_status: succeeded`) **and** **`Plan · Over budget`**
+  (`A is ¥1,237 over budget`; alternatives `Switch stays · Save ¥14,400` · `Keep the hotel · Change the split`) shown together.
+  Scope badges: `Manifest · Readable`, `Network · Readable`, `Peer call · Verified (quote_plan)`; verdict `Conforming and clean · 0 errors · 0 warnings · 0 unverified · peer call verified.`
+- Re-query with the alternative `stayId: "shinsekai_guesthouse"` → **`Plan · Ready to lock`** (`canLock: true · total ¥73,310`).
+- Static score stayed **100** after both calls, the security log stayed empty, no bridge iframe remained, and the
+  exported JSON report recorded `caller_origin: https://juicy0923.github.io`,
+  `target_origin: https://splittrip-open-agentic.pages.dev`, `action: quote_plan`, `execution_status: succeeded`,
+  `business_result.label: Plan · Ready to lock`, `verification_scope.peer_call.rule_id: PC1`, 17 checks and no secret patterns.
+- Cloudflare Pages serves `/bridge/action-bridge.html` through a same-origin 308 to `/bridge/action-bridge`
+  (pretty URLs); the frame still loads the runtime bridge and registers as `peer_call.Verified`. The evidence is
+  kept with the submission package (`agentlens-submission/V3_VERIFICATION.md`, screenshots `11-…`, `12-…`).
+
 ## Files
 
 ```text
@@ -128,7 +152,7 @@ node skills/agentify-website/scripts/build_network.mjs agentlens.hocon --manifes
 node --test "tests/*.test.mjs"
 ```
 
-37 tests pass, including the captured Endpoint Primer live files (95/A+, one `GR1` warning, honest verdict, `Peer call · Not tested` → `Peer call · Verified` after a peer call), strict rejection of `event.source` / `event.origin` / `requestId` mismatches, the SplitTrip-style `quote_plan` bridge/business separation (`Bridge call · Verified (quote_plan)` + `Plan · Over budget` → `Plan · Ready to lock`) with the static score unchanged, the JSON evidence fields and secret sanitization, and the refusal path (declining a probe or peer call sends 0 requests). A local dual-origin Chrome check (`127.0.0.1:8088` AgentLens ↔ `127.0.0.1:8089` SplitTrip-style mock bridge, 28/28 PASS) verifies the same flow against the real runtime bridge protocol.
+37 tests pass, including the captured Endpoint Primer live files (95/A+, one `GR1` warning, honest verdict, `Peer call · Not tested` → `Peer call · Verified` after a peer call), strict rejection of `event.source` / `event.origin` / `requestId` mismatches, the SplitTrip-style `quote_plan` bridge/business separation (`Bridge call · Verified (quote_plan)` + `Plan · Over budget` → `Plan · Ready to lock`) with the static score unchanged, the JSON evidence fields and secret sanitization, and the refusal path (declining a probe or peer call sends 0 requests). A local dual-origin Chrome check (`127.0.0.1:8088` AgentLens ↔ `127.0.0.1:8089` SplitTrip-style mock bridge, 28/28 PASS) verifies the same flow against the real runtime bridge protocol, and a live dual-HTTPS-origin Chrome check (`https://juicy0923.github.io/agentlens/` ↔ `https://splittrip-open-agentic.pages.dev/`, 28/28 PASS) verifies it against the deployed SplitTrip bridge.
 
 ## Credits
 
