@@ -29,13 +29,32 @@ export const DEMO_TARGETS = [
     description: "A live Open Agentic Website on a different origin (endpoint-primer.pages.dev). Approving the probe exercises CORS for real: the browser can read its manifest and network only if Access-Control-Allow-Origin is set. The first live probe tested against this build.",
   },
   {
+    id: "splittrip-cloudflare",
+    label: "SplitTrip · Cloudflare Pages · Cross-origin peer (live)",
+    kind: "url",
+    url: "https://splittrip-open-agentic.pages.dev/",
+    badge: "CROSS-ORIGIN PEER · LIVE · QUOTE_PLAN · ASKS FIRST",
+    relationship: "cross-origin",
+    featured: true,
+    peerCall: {
+      action: "quote_plan",
+      args: {
+        scenarioId: "tokyo_osaka_split",
+        transitId: "nozomi_205",
+        stayId: "namba_river_hotel",
+        splitMode: "equal",
+      },
+    },
+    description: "SplitTrip on a genuinely different HTTPS origin (splittrip-open-agentic.pages.dev, Cloudflare Pages). Click the card to probe it cross-origin, then approve one read-only quote_plan call with the Tokyo–Osaka sample (Nozomi 205 + Namba River Hotel, equal split): Bridge call · Verified (quote_plan) + Plan · Over budget.",
+  },
+  {
     id: "splittrip",
     label: "SplitTrip · Same origin as AgentLens (live)",
     kind: "url",
     url: "https://juicy0923.github.io/splittrip/",
     badge: "SAME ORIGIN · LIVE · ASKS FIRST",
     relationship: "same-origin",
-    description: "Another published Open Agentic Website, but hosted on the same origin (juicy0923.github.io) as AgentLens. Its files load, yet CORS is NOT exercised, so CORS stays Unverified. Use Endpoint Primer for a genuine cross-origin read.",
+    description: "Another published Open Agentic Website, but hosted on the same origin (juicy0923.github.io) as AgentLens. Its files load, yet CORS is NOT exercised, so CORS stays Unverified. Use Endpoint Primer or SplitTrip · Cloudflare Pages for a genuine cross-origin read.",
   },
   {
     id: "compliant",
@@ -203,6 +222,32 @@ export const SAMPLE_MANIFEST_FLAWED = {
  */
 export function findTarget(id) {
   return DEMO_TARGETS.find((target) => target.id === id);
+}
+
+/**
+ * The preset one-click read-only peer call offered for a target origin, or null.
+ * For example the SplitTrip · Cloudflare Pages card presets quote_plan with the
+ * real Tokyo–Osaka sample ids so the peer call works without typing any args.
+ *
+ * :param origin: The probed target origin, such as "https://splittrip-open-agentic.pages.dev".
+ * :return: { action, args } or null.
+ */
+export function peerCallPresetForOrigin(origin) {
+  if (typeof origin !== "string" || !origin) return null;
+  for (const target of DEMO_TARGETS) {
+    if (!target.peerCall || !target.url) continue;
+    try {
+      if (new URL(target.url).origin === origin) {
+        return {
+          action: target.peerCall.action,
+          args: { ...target.peerCall.args },
+        };
+      }
+    } catch {
+      // A malformed demo URL has no preset.
+    }
+  }
+  return null;
 }
 
 /**

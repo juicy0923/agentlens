@@ -42,7 +42,7 @@
         <p class="lede tagline"><strong>See what your browser can verify before you connect to an Open Agentic Web peer.</strong> AgentLens reads a site's published <code>agent-manifest.json</code> and agent network, shows the verification scope first — <code>Manifest · Readable</code>, <code>Network · Readable</code>, <code>Peer call · Not tested</code> — and only then the 0–100 static score. Every finding carries the exact URL or JSON path, what was observed, and one next action.</p>
         <ul class="hero-chips" aria-label="Properties of this site">
           <li>This site is itself a conforming Open Agentic Website</li>
-          <li>Cross-origin demo target: Endpoint Primer (endpoint-primer.pages.dev)</li>
+          <li>Cross-origin demo targets: Endpoint Primer (endpoint-primer.pages.dev) and SplitTrip · Cloudflare Pages (splittrip-open-agentic.pages.dev)</li>
           <li>Evidence first: path · observation · next action</li>
           <li>Runs entirely in your browser · no server, no account, no tracking</li>
         </ul>
@@ -53,7 +53,7 @@
           <span class="step">01</span>
           <h2 id="inspect-title">Choose a target</h2>
         </div>
-        <p class="section-note">Start with <strong>Endpoint Primer · Cross-origin peer</strong> (a live site on another origin: <code>endpoint-primer.pages.dev</code>) to see a genuine cross-origin read with CORS verified. SplitTrip is also live but sits on the <strong>same origin</strong> as AgentLens, so its CORS stays unverified — the card says so. Remote probes ask for your approval first and run as plain browser <code>GET</code> requests; if you decline, <strong>0 requests</strong> are sent to the destination origin.</p>
+        <p class="section-note">Start with <strong>Endpoint Primer · Cross-origin peer</strong> (a live site on another origin: <code>endpoint-primer.pages.dev</code>) or <strong>SplitTrip · Cloudflare Pages</strong> (<code>splittrip-open-agentic.pages.dev</code>) to see a genuine cross-origin read with CORS verified. The SplitTrip · Cloudflare Pages card is a one-click <code>quote_plan</code> card: after the probe, a second confirmation offers its read-only <code>quote_plan</code> action with the Tokyo–Osaka sample (Nozomi 205 + Namba River Hotel, equal split). SplitTrip on GitHub Pages is also live but sits on the <strong>same origin</strong> as AgentLens, so its CORS stays unverified — the card says so. Remote probes ask for your approval first and run as plain browser <code>GET</code> requests; if you decline, <strong>0 requests</strong> are sent to the destination origin.</p>
         <div id="target-cards" class="target-grid" role="group" aria-label="Built-in targets"></div>
 
         <div class="custom-targets">
@@ -184,6 +184,7 @@
           <p class="muted small">Try a question — it fills the message box above; you press Enter:</p>
           <button type="button" class="query-chip query-chip-lead" data-query="What would stop me from connecting this peer?">What would stop me from connecting this peer?</button>
           <button type="button" class="query-chip" data-query="Probe https://endpoint-primer.pages.dev/ and tell me what would stop me from connecting this peer.">Probe Endpoint Primer (cross-origin)</button>
+          <button type="button" class="query-chip" data-query="Probe https://splittrip-open-agentic.pages.dev/ and call its read-only quote_plan action, then tell me what would stop me from connecting this peer.">Probe SplitTrip · Cloudflare Pages (cross-origin)</button>
           <button type="button" class="query-chip" data-query="Inspect the built-in flawed sample and explain its top risks.">Inspect the flawed sample</button>
           <button type="button" class="query-chip" data-query="Explain the topology of the current audit: which agents call which tools and external services?">Explain the topology</button>
           <button type="button" class="query-chip" data-query="Export the current audit as a JSON evidence report.">Export a JSON evidence report</button>
@@ -211,7 +212,7 @@
         </div>
         <p class="muted">Grades: <strong>A+</strong> 95–100 · <strong>A</strong> 88–94 · <strong>B</strong> 78–87 · <strong>C</strong> 68–77 · <strong>D</strong> 58–67 · <strong>F</strong> below 58. See the <a href="https://github.com/cognizant-ai-labs/agentic-web/blob/main/docs/worldwide_agentic_web_mvp_spec.md" rel="noopener">MVP profile</a> and the official <a href="https://github.com/cognizant-ai-labs/agentic-web/blob/main/conformance/README.md" rel="noopener">conformance check</a>.</p>
         <p class="muted">AgentLens is itself a conforming Open Agentic Website: its manifest is at <a href="./agent-manifest.json">agent-manifest.json</a> and its network URL is <code>https://juicy0923.github.io/agentlens/agentlens</code>. Run the official check on it: <code>node conformance/check_site.mjs https://juicy0923.github.io/agentlens/</code>.</p>
-        <p class="muted">Cross-origin example: <a href="https://endpoint-primer.pages.dev/" rel="noopener">Endpoint Primer</a> publishes <code>agent-manifest.json</code> and <code>endpoint_primer.network.json</code> with <code>Access-Control-Allow-Origin: *</code> and shares two read-only actions (<code>list_terms</code>, <code>explain_term</code>) through its action bridge.</p>
+        <p class="muted">Cross-origin examples: <a href="https://endpoint-primer.pages.dev/" rel="noopener">Endpoint Primer</a> publishes <code>agent-manifest.json</code> and <code>endpoint_primer.network.json</code> with <code>Access-Control-Allow-Origin: *</code> and shares two read-only actions (<code>list_terms</code>, <code>explain_term</code>) through its action bridge. <a href="https://splittrip-open-agentic.pages.dev/" rel="noopener">SplitTrip · Cloudflare Pages</a> is a second cross-origin peer that shares a read-only <code>quote_plan</code> action through its action bridge; its card presets the Tokyo–Osaka sample arguments.</p>
       </section>
     </main>
 

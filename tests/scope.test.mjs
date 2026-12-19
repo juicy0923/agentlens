@@ -18,9 +18,37 @@ const PRIMER_URL = "https://endpoint-primer.pages.dev/";
 const PRIMER_MANIFEST_URL = "https://endpoint-primer.pages.dev/agent-manifest.json";
 const PRIMER_NETWORK_URL = "https://endpoint-primer.pages.dev/endpoint_primer.network.json";
 const PRIMER_BRIDGE_URL = "https://endpoint-primer.pages.dev/bridge/action-bridge.html";
+const SPLIT_CF_URL = "https://splittrip-open-agentic.pages.dev/";
+const SPLIT_CF_ORIGIN = "https://splittrip-open-agentic.pages.dev";
+const SPLIT_CF_BRIDGE_URL = `${SPLIT_CF_ORIGIN}/bridge/action-bridge.html`;
+const SPLIT_CF_ARGS = {
+  scenarioId: "tokyo_osaka_split",
+  transitId: "nozomi_205",
+  stayId: "namba_river_hotel",
+  splitMode: "equal",
+};
 
 async function readJson(relative) {
   return JSON.parse(await readFile(new URL(relative, import.meta.url), "utf8"));
+}
+
+/** Audit the SplitTrip-style mock files as a live probe of the Cloudflare Pages origin. */
+async function splitCloudflareResult() {
+  const manifest = await readJson("./fixtures/splittrip_mock/agent-manifest.json");
+  const network = await readJson("./fixtures/splittrip_mock/splittrip_mock.network.json");
+  return AgentLensAudit.audit({
+    network,
+    manifest,
+    transport: { https: true, cors: true, note: "Cross-origin read from AgentLens succeeded, so other origins can read it." },
+    source: {
+      kind: "probe",
+      label: "splittrip-open-agentic.pages.dev · splittrip_mock",
+      url: SPLIT_CF_URL,
+      manifestUrl: `${SPLIT_CF_ORIGIN}/agent-manifest.json`,
+      networkUrl: `${SPLIT_CF_ORIGIN}/splittrip_mock.network.json`,
+      callerOrigin: CALLER,
+    },
+  });
 }
 
 /** Audit the captured Endpoint Primer public files as a live cross-origin probe. */
@@ -461,4 +489,118 @@ test("peer call fixes the action name shown in the approval dialog and passes it
   assert.equal(performed3.args.action, "list_terms");
   assert.equal(performed3.approvedAction, "list_terms");
   assert.equal(out.calledAction, "list_terms");
+});
+
+test("SplitTrip · Cloudflare Pages one-click card presets quote_plan with the real Tokyo–Osaka arguments", async () => {
+  const page = stubPage();
+  const result = await splitCloudflareResult();
+  assert.equal(result.manifestActions.bridgeUrl, SPLIT_CF_BRIDGE_URL);
+  assert.deepEqual(result.manifestActions.agentTools, ["quote_plan"]);
+  page.state.lastResult = result;
+  assert.deepEqual(page.peerCallPreset(result), { action: "quote_plan", args: SPLIT_CF_ARGS });
+
+  // The confirmation dialog shows the exact preset action and arguments.
+  const details = page.peerCallDetails({});
+  assert.match(details.Action, /^quote_plan — read-only/);
+  assert.deepEqual(JSON.parse(details["Action arguments"]), SPLIT_CF_ARGS);
+  assert.equal(details["Target origin"], SPLIT_CF_ORIGIN);
+  assert.equal(details["Bridge URL"], SPLIT_CF_BRIDGE_URL);
+
+  const seen = [];
+  page.askConfirm = async (content) => {
+    seen.push({ kind: "dialog", content });
+    return true;
+  };
+  page.performPeerCall = async (peer, args, approvedAction, approvedArgs) => {
+    seen.push({ kind: "perform", peer, args, approvedAction, approvedArgs });
+    return { ok: true, peerCall: { status: "verified", action: approvedAction } };
+  };
+
+  // No-argument call (the page button) uses the card preset.
+  await page.choosePeerCall();
+  const dialog = seen.find((entry) => entry.kind === "dialog").content;
+  assert.match(dialog.details.Action, /^quote_plan — read-only/);
+  assert.deepEqual(JSON.parse(dialog.details["Action arguments"]), SPLIT_CF_ARGS);
+  const performed = seen.find((entry) => entry.kind === "perform");
+  assert.equal(performed.approvedAction, "quote_plan");
+  assert.deepEqual(performed.approvedArgs, SPLIT_CF_ARGS);
+
+  // An explicit alternative stay overrides only that field; the read-only action stays quote_plan.
+  seen.length = 0;
+  await page.choosePeerCall({ action: "quote_plan", stayId: "shinsekai_guesthouse" });
+  const alt = seen.find((entry) => entry.kind === "perform");
+  assert.equal(alt.approvedAction, "quote_plan");
+  assert.deepEqual(alt.approvedArgs, { ...SPLIT_CF_ARGS, stayId: "shinsekai_guesthouse" });
+
+  // A different named action keeps its own arguments instead of borrowing quote_plan's.
+  seen.length = 0;
+  page.state.lastResult = {
+    ...result,
+    manifestActions: { ...result.manifestActions, agentTools: ["quote_plan", "explain_term"] },
+  };
+  await page.choosePeerCall({ action: "explain_term" });
+  const other = seen.find((entry) => entry.kind === "perform");
+  assert.equal(other.approvedAction, "explain_term");
+  assert.deepEqual(other.approvedArgs, {});
+  page.state.lastResult = result;
+
+  // The assistant path (call_peer_action) with no arguments also uses the preset.
+  seen.length = 0;
+  const out = await page.callPeerAction({});
+  const viaAction = seen.find((entry) => entry.kind === "perform");
+  assert.equal(viaAction.approvedAction, "quote_plan");
+  assert.deepEqual(viaAction.approvedArgs, SPLIT_CF_ARGS);
+  assert.equal(out.calledAction, "quote_plan");
+});
+
+test("SplitTrip · Cloudflare Pages card click probes, then offers the preset read-only quote_plan call", async () => {
+  const page = stubPage();
+  page.render = () => {};
+  const result = await splitCloudflareResult();
+  const seen = [];
+  let approveCall = false;
+  page.askConfirm = async (content) => {
+    seen.push({ kind: "dialog", content });
+    if (seen.filter((entry) => entry.kind === "dialog").length === 1) return true;
+    return approveCall;
+  };
+  page.probeRemote = async (url) => {
+    seen.push({ kind: "probe", url });
+    page.state.lastResult = result;
+    return { ok: true, result };
+  };
+  page.performPeerCall = async (peer, args, approvedAction, approvedArgs) => {
+    seen.push({ kind: "perform", peer, approvedAction, approvedArgs });
+    return { ok: true, peerCall: { status: "verified", action: approvedAction } };
+  };
+
+  // Declining the second confirmation runs the probe but performs no peer call.
+  await page.chooseTarget("splittrip-cloudflare");
+  assert.equal(seen[0].kind, "dialog");
+  assert.equal(seen[0].content.details["Destination origin"], SPLIT_CF_ORIGIN);
+  assert.match(seen[0].content.details["Next step"], /read-only quote_plan action/);
+  assert.deepEqual(seen[1], { kind: "probe", url: SPLIT_CF_URL });
+  assert.equal(seen[2].kind, "dialog");
+  assert.match(seen[2].content.details.Action, /^quote_plan — read-only/);
+  assert.deepEqual(JSON.parse(seen[2].content.details["Action arguments"]), SPLIT_CF_ARGS);
+  assert.equal(seen.filter((entry) => entry.kind === "perform").length, 0);
+  assert.match(page.state.status, /0 requests were sent/);
+
+  // Approving both confirmations: one click on the card reaches the live cross-origin quote_plan call.
+  seen.length = 0;
+  approveCall = true;
+  await page.chooseTarget("splittrip-cloudflare");
+  assert.deepEqual(seen.map((entry) => entry.kind), ["dialog", "probe", "dialog", "perform"]);
+  const performed = seen[3];
+  assert.equal(performed.approvedAction, "quote_plan");
+  assert.deepEqual(performed.approvedArgs, SPLIT_CF_ARGS);
+  assert.equal(performed.peer.bridgeUrl, SPLIT_CF_BRIDGE_URL);
+
+  // The Endpoint Primer card keeps its old list_terms flow without a preset.
+  seen.length = 0;
+  page.state.lastResult = await primerResult();
+  await page.choosePeerCall();
+  const primer = seen.find((entry) => entry.kind === "perform");
+  assert.equal(primer.approvedAction, "list_terms");
+  assert.deepEqual(primer.approvedArgs, {});
 });

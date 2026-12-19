@@ -6,7 +6,7 @@ import test from "node:test";
 import { AgentLensAudit } from "../js/audit.js";
 import { LensGraph } from "../js/graph.js";
 import { LensReport } from "../js/report.js";
-import { COMPLIANT_SAMPLE, DEMO_TARGETS, FLAWED_SAMPLE, SAMPLE_MANIFEST, SAMPLE_MANIFEST_FLAWED, SAMPLE_TRANSPORT } from "../js/samples.js";
+import { COMPLIANT_SAMPLE, DEMO_TARGETS, FLAWED_SAMPLE, SAMPLE_MANIFEST, SAMPLE_MANIFEST_FLAWED, SAMPLE_TRANSPORT, peerCallPresetForOrigin } from "../js/samples.js";
 
 test("compliant sample scores an A+ with no errors or warnings", () => {
   const result = AgentLensAudit.audit({
@@ -148,6 +148,35 @@ test("demo targets include Endpoint Primer as the featured cross-origin peer and
   assert.equal(split.relationship, "same-origin");
   assert.match(split.description, /same origin/i);
   assert.ok(ids.indexOf("endpoint-primer") < ids.indexOf("splittrip"));
+});
+
+test("SplitTrip · Cloudflare Pages is a built-in cross-origin one-click quote_plan card with the real sample arguments", () => {
+  const ids = DEMO_TARGETS.map((target) => target.id);
+  const card = DEMO_TARGETS.find((target) => target.id === "splittrip-cloudflare");
+  assert.ok(card, "missing splittrip-cloudflare target card");
+  assert.match(card.label, /SplitTrip · Cloudflare Pages/);
+  assert.equal(card.kind, "url");
+  assert.equal(card.url, "https://splittrip-open-agentic.pages.dev/");
+  assert.equal(card.relationship, "cross-origin");
+  assert.equal(card.featured, true);
+  assert.equal(card.peerCall.action, "quote_plan");
+  assert.deepEqual(card.peerCall.args, {
+    scenarioId: "tokyo_osaka_split",
+    transitId: "nozomi_205",
+    stayId: "namba_river_hotel",
+    splitMode: "equal",
+  });
+  assert.ok(ids.indexOf("endpoint-primer") < ids.indexOf("splittrip-cloudflare"), "sits after Endpoint Primer");
+  assert.ok(ids.indexOf("splittrip-cloudflare") < ids.indexOf("splittrip"), "sits next to the same-origin SplitTrip card");
+  // The Endpoint Primer cross-origin card stays as it was.
+  const primer = DEMO_TARGETS.find((target) => target.id === "endpoint-primer");
+  assert.equal(primer.url, "https://endpoint-primer.pages.dev/");
+  assert.equal(primer.featured, true);
+  assert.equal(primer.peerCall, undefined);
+  // Preset lookup is keyed by the probed origin only.
+  assert.deepEqual(peerCallPresetForOrigin("https://splittrip-open-agentic.pages.dev"), card.peerCall);
+  assert.equal(peerCallPresetForOrigin("https://endpoint-primer.pages.dev"), null);
+  assert.equal(peerCallPresetForOrigin("https://juicy0923.github.io"), null);
 });
 
 test("every finding carries a path, observation and one-line next action", () => {

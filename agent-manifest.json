@@ -14,6 +14,7 @@
       "sample_queries": [
         "What would stop me from connecting this peer?",
         "Probe https://endpoint-primer.pages.dev/ and tell me what would stop me from connecting this peer.",
+        "Probe https://splittrip-open-agentic.pages.dev/ and call its read-only quote_plan action, then tell me what would stop me from connecting this peer.",
         "Inspect the built-in flawed sample and explain its top risks.",
         "Explain the topology of the current audit: which agents call which tools and external services?",
         "Export the current audit as a JSON evidence report.",

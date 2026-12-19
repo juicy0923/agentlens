@@ -17,6 +17,7 @@ import {
   SAMPLE_MANIFEST_FLAWED,
   SAMPLE_TRANSPORT,
   findTarget,
+  peerCallPresetForOrigin,
 } from "./samples.js";
 
 /** Headline question and tagline used across the page, state and report. */
@@ -145,13 +146,23 @@ export class LensPage {
       const card = h(this.doc, "button", {
         type: "button",
         class: `target-card${target.featured ? " target-card-featured" : ""}`,
-        dataset: { target: target.id, relation: target.relationship || "target" },
+        dataset: {
+          target: target.id,
+          relation: target.relationship || "target",
+          preset: target.peerCall ? target.peerCall.action : null,
+        },
       });
       card.append(
         h(this.doc, "span", { class: "target-badge" }, target.badge),
         h(this.doc, "span", { class: "target-label" }, target.label),
         h(this.doc, "span", { class: "target-desc" }, target.description),
       );
+      if (target.peerCall) {
+        const argText = Object.entries(target.peerCall.args || {})
+          .map(([key, value]) => `${key}: ${value}`)
+          .join(" · ");
+        card.append(h(this.doc, "span", { class: "target-preset" }, `One click after approval: read-only ${target.peerCall.action} (${argText})`));
+      }
       if (target.url) {
         card.append(h(this.doc, "span", { class: "target-url" }, target.url));
       }
@@ -173,14 +184,16 @@ export class LensPage {
     if (target.kind === "url") {
       const origin = this.originOf(target.url);
       const crossOrigin = origin !== this.originOf(this.doc.baseURI || this.doc.location?.href || "");
+      const preset = target.peerCall || null;
       const ok = await this.askConfirm({
         title: "Contact this site?",
-        sentence: `AgentLens will make one read-only GET request to this origin for its agent-manifest.json, then the network file the manifest names. Nothing about you is uploaded. If you decline, 0 requests are sent to ${origin} and nothing is fetched.`,
+        sentence: `AgentLens will make one read-only GET request to this origin for its agent-manifest.json, then the network file the manifest names. Nothing about you is uploaded.${preset ? ` After the audit, a second confirmation asks to call one read-only ${preset.action} action on ${origin}.` : ""} If you decline, 0 requests are sent to ${origin} and nothing is fetched.`,
         details: {
           "Target URL": target.url,
           "Destination origin": origin,
           "Origin relation": crossOrigin ? "cross-origin — CORS is exercised for real" : "same origin as AgentLens — CORS stays Unverified",
           "What is fetched": "agent-manifest.json, then the network file it names",
+          ...(preset ? { "Next step": `After the audit, a second confirmation asks to call one read-only ${preset.action} action with the preset sample arguments` } : {}),
           "What is sent": "A plain GET with credentials omitted",
           "If you decline": `0 requests to ${origin}; nothing is fetched`,
         },
@@ -191,7 +204,11 @@ export class LensPage {
         this.setStatus("Cancelled: 0 requests were sent to " + origin + ". Nothing was fetched.", "info");
         return;
       }
-      await this.probeRemote(target.url);
+      const probe = await this.probeRemote(target.url);
+      if (probe && probe.ok && preset && this.peerCallTarget(this.state.lastResult)) {
+        // One-click card: after a successful probe, go straight to the read-only peer-call approval.
+        await this.choosePeerCall();
+      }
       return;
     }
     if (target.kind === "self") {
@@ -701,6 +718,35 @@ export class LensPage {
   }
 
   /**
+   * The preset one-click peer call offered for the current target origin, or
+   * null. For example the SplitTrip · Cloudflare Pages card presets quote_plan
+   * with the real Tokyo–Osaka sample arguments.
+   */
+  peerCallPreset(result) {
+    if (!result || !result.targetOrigin) return null;
+    return peerCallPresetForOrigin(result.targetOrigin);
+  }
+
+  /**
+   * Merge explicit caller arguments with the target card's preset. Explicit
+   * arguments win; missing allowlisted fields come from the preset. A caller
+   * that names a different action keeps only its own arguments.
+   */
+  withPeerCallPreset(result, args = {}) {
+    const preset = this.peerCallPreset(result);
+    const raw = args && typeof args === "object" ? args : {};
+    if (!preset) return raw;
+    const explicitAction = typeof raw.action === "string" ? raw.action.trim() : "";
+    if (explicitAction && explicitAction !== preset.action) return raw;
+    const explicit = PeerCall.pickArgs(raw.args && typeof raw.args === "object" ? raw.args : raw);
+    return {
+      action: explicitAction || preset.action,
+      ...preset.args,
+      ...explicit,
+    };
+  }
+
+  /**
    * Readable details for the confirmation dialog of a peer call, from page state.
    */
   peerCallDetails(args = {}) {
@@ -710,11 +756,11 @@ export class LensPage {
       const sameOrigin = Boolean(result && result.targetOrigin && result.callerOrigin && result.targetOrigin === result.callerOrigin);
       return {
         refusal: sameOrigin
-          ? "This target is on the same origin as AgentLens, so a cross-origin peer call cannot be verified here. Probe Endpoint Primer (https://endpoint-primer.pages.dev/) instead."
+          ? "This target is on the same origin as AgentLens, so a cross-origin peer call cannot be verified here. Probe Endpoint Primer (https://endpoint-primer.pages.dev/) or SplitTrip · Cloudflare Pages (https://splittrip-open-agentic.pages.dev/) instead."
           : "No cross-origin peer with an action bridge is loaded. Probe https://endpoint-primer.pages.dev/ first.",
       };
     }
-    return this.peerCallDetailsFor(peer, args);
+    return this.peerCallDetailsFor(peer, this.withPeerCallPreset(result, args));
   }
 
   /**
@@ -782,7 +828,8 @@ export class LensPage {
       this.setStatus(reason, "error");
       return { ok: false, reason };
     }
-    const plan = this.peerCallPlan(peer, args);
+    const effectiveArgs = this.withPeerCallPreset(result, args);
+    const plan = this.peerCallPlan(peer, effectiveArgs);
     if (plan.refusal) {
       this.setStatus(plan.refusal, "error");
       return { ok: false, reason: plan.refusal };
@@ -798,7 +845,7 @@ export class LensPage {
       this.setStatus(`Cancelled: 0 requests were sent to ${peer.origin}. Peer call stays Not tested.`, "info");
       return { ok: false, cancelled: true, requestsSent: 0 };
     }
-    return this.performPeerCall(peer, { ...args, action: plan.action }, plan.action, plan.args);
+    return this.performPeerCall(peer, { ...effectiveArgs, action: plan.action }, plan.action, plan.args);
   }
 
   /**
@@ -865,11 +912,12 @@ export class LensPage {
       const details = this.peerCallDetails(args);
       return { ok: false, reason: details.refusal || "No cross-origin peer with an action bridge is loaded. Probe https://endpoint-primer.pages.dev/ first." };
     }
-    const plan = this.peerCallPlan(peer, args);
+    const effectiveArgs = this.withPeerCallPreset(result, args);
+    const plan = this.peerCallPlan(peer, effectiveArgs);
     if (plan.refusal) {
       return { ok: false, reason: plan.refusal };
     }
-    const out = await this.performPeerCall(peer, { ...args, action: plan.action }, plan.action, plan.args);
+    const out = await this.performPeerCall(peer, { ...effectiveArgs, action: plan.action }, plan.action, plan.args);
     const summary = this.inspectSummary(this.state.lastResult, "all");
     return {
       ...summary,
@@ -995,6 +1043,8 @@ export class LensPage {
         kind: target.kind,
         url: target.url || null,
         relationship: target.relationship || null,
+        featured: Boolean(target.featured),
+        peerCall: target.peerCall ? { action: target.peerCall.action, args: { ...target.peerCall.args } } : null,
       })),
       currentTarget: result
         ? {
@@ -1021,6 +1071,7 @@ export class LensPage {
             bridgeCall: result.verificationScope && result.verificationScope.peer_call ? result.verificationScope.peer_call.bridge_call || null : null,
             businessResult: result.verificationScope && result.verificationScope.peer_call ? result.verificationScope.peer_call.business_result || null : null,
             peerCallAvailable: Boolean(peerTarget),
+            peerCallPreset: this.peerCallPreset(result),
             peerCallBridge: peerTarget ? { origin: peerTarget.origin, bridgeUrl: peerTarget.bridgeUrl, agentTools: peerTarget.agentTools } : null,
             counts,
             transport: result.transport,
@@ -1157,6 +1208,7 @@ export class LensPage {
       bridgeCall: result.verificationScope && result.verificationScope.peer_call ? result.verificationScope.peer_call.bridge_call || null : null,
       businessResult: result.verificationScope && result.verificationScope.peer_call ? result.verificationScope.peer_call.business_result || null : null,
       peerCallAvailable: Boolean(peerTarget),
+      peerCallPreset: this.peerCallPreset(result),
       focus: category || "all",
       findings,
       network: result.network,
@@ -1403,11 +1455,14 @@ export class LensPage {
     wrap.hidden = false;
     const peer = this.peerCallTarget(result);
     const scope = result.verificationScope && result.verificationScope.peer_call ? result.verificationScope.peer_call : null;
-    const plan = peer ? this.peerCallPlan(peer, {}) : null;
+    const preset = peer ? this.peerCallPreset(result) : null;
+    const plan = peer ? this.peerCallPlan(peer, this.withPeerCallPreset(result, {})) : null;
     const refusedPlan = Boolean(plan && plan.refusal);
     if (button) {
       button.hidden = !peer || refusedPlan;
-      button.textContent = scope && scope.status === "verified" ? "Call a read-only peer action again" : "Call one read-only peer action";
+      button.textContent = scope && scope.status === "verified"
+        ? "Call a read-only peer action again"
+        : preset ? `Call ${preset.action} · one click (read-only)` : "Call one read-only peer action";
     }
     let text = "";
     if (peer) {
@@ -1420,10 +1475,11 @@ export class LensPage {
       } else if (scope && scope.status === "failed") {
         text = `Failed on ${peer.origin}: ${scope.observation || "no answer"}. Next action: ${scope.next_action || "retry or check the peer bridge"}`;
       } else {
-        text = `Cross-origin peer loaded (target ${peer.origin} vs caller ${peer.callerOrigin}). Peer call is not tested yet. The browser asks before the call; declining sends 0 requests.`;
+        const presetText = preset ? ` One-click preset: read-only ${preset.action} with ${JSON.stringify(preset.args)}.` : "";
+        text = `Cross-origin peer loaded (target ${peer.origin} vs caller ${peer.callerOrigin}). Peer call is not tested yet.${presetText} The browser asks before the call; declining sends 0 requests.`;
       }
     } else if (result.source.kind === "probe" && result.targetOrigin && result.callerOrigin && result.targetOrigin === result.callerOrigin) {
-      text = "Same-origin target: CORS and a cross-origin peer call are not exercised here. Probe Endpoint Primer (https://endpoint-primer.pages.dev/) to test them.";
+      text = "Same-origin target: CORS and a cross-origin peer call are not exercised here. Probe Endpoint Primer (https://endpoint-primer.pages.dev/) or SplitTrip · Cloudflare Pages (https://splittrip-open-agentic.pages.dev/) to test them.";
     } else if (result.source.kind === "probe") {
       text = "This peer publishes no action bridge, so no read-only peer call can be tested.";
     } else if (result.source.kind === "paste") {

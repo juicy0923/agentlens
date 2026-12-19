@@ -375,6 +375,16 @@ main { max-width: 1180px; margin: 0 auto; padding: 24px 24px 48px; }
   letter-spacing: 0.02em;
   color: var(--muted);
 }
+.target-preset {
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.45;
+  color: var(--accent);
+  background: var(--navy-soft-2);
+  border-radius: 6px;
+  padding: 4px 8px;
+  overflow-wrap: anywhere;
+}
 .target-card-featured {
   border-color: var(--accent);
   background: var(--panel);
