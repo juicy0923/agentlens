@@ -1,0 +1,11 @@
+{
+  "networks": [
+    {
+      "name": "splittrip_mock"
+    }
+  ],
+  "actions": {
+    "version": 1,
+    "module": "./bridge-actions.js"
+  }
+}

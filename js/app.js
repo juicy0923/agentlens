@@ -733,17 +733,25 @@ export class LensPage {
         refusal: `"${wanted}" is not in the peer manifest's actions.agentTools (${tools.join(", ")}).`,
       };
     }
-    const candidate = wanted || tools.find((name) => name === "list_terms") || tools[0] || "";
+    const candidate = wanted
+      || tools.find((name) => name === "list_terms")
+      || tools.find((name) => name === "quote_plan")
+      || tools[0]
+      || "";
     if (!candidate) {
       return { refusal: "The peer manifest lists no actions.agentTools to approve for a read-only peer call." };
     }
+    const actionArgs = PeerCall.pickArgs(args);
+    const argText = Object.keys(actionArgs).length ? JSON.stringify(actionArgs) : "(none)";
     return {
       action: candidate,
+      args: actionArgs,
       details: {
         "Target origin": peer.origin,
         "Caller origin": peer.callerOrigin,
         "Bridge URL": peer.bridgeUrl,
         "Action": `${candidate} — read-only; this exact action name is sent after approval`,
+        "Action arguments": argText,
         "What is sent": "One read-only action call in a hidden bridge frame on the peer's origin; nothing about you",
         "If you decline": `0 requests to ${peer.origin}; Peer call stays Not tested`,
       },
@@ -790,15 +798,19 @@ export class LensPage {
       this.setStatus(`Cancelled: 0 requests were sent to ${peer.origin}. Peer call stays Not tested.`, "info");
       return { ok: false, cancelled: true, requestsSent: 0 };
     }
-    return this.performPeerCall(peer, { ...args, action: plan.action }, plan.action);
+    return this.performPeerCall(peer, { ...args, action: plan.action }, plan.action, plan.args);
   }
 
   /**
    * Run the approved peer call, attach its record to the audit result and render.
    * Callers must have obtained the visitor's approval first (the page dialog or
    * the runtime's confirmation dialog for the call_peer_action site action).
+   *
+   * The record keeps two layers apart: the bridge layer (`Bridge call · …`,
+   * execution_status) and the business layer (`Plan · Over budget`, …). A
+   * verified bridge call never raises the static score.
    */
-  async performPeerCall(peer, args = {}, approvedAction = null) {
+  async performPeerCall(peer, args = {}, approvedAction = null, approvedArgs = null) {
     let fixedAction = typeof approvedAction === "string" && approvedAction.trim()
       ? approvedAction.trim()
       : typeof args.action === "string" ? args.action.trim() : "";
@@ -811,11 +823,13 @@ export class LensPage {
       }
       fixedAction = plan.action;
     }
+    const actionArgs = PeerCall.pickArgs(approvedArgs || args.actionArgs || args);
     this.state.busy = true;
     this.setStatus(`Calling one read-only action on ${peer.origin} …`, "info");
     const outcome = await testPeerCall({
       bridgeUrl: peer.bridgeUrl,
       action: fixedAction,
+      args: actionArgs,
       callerOrigin: peer.callerOrigin,
       targetOrigin: peer.origin,
       doc: this.doc,
@@ -825,7 +839,11 @@ export class LensPage {
     this.state.lastResult = AgentLensAudit.withPeerCall(this.state.lastResult, record);
     this.state.busy = false;
     if (record.status === "verified") {
-      this.setStatus(`Peer call verified: ${record.observation}`, "ok");
+      const business = record.business_result || {};
+      const extra = business.label && business.status !== "received" ? ` · ${business.label}${business.summary ? ` (${business.summary})` : ""}` : "";
+      this.setStatus(`Bridge call verified: ${record.observation}${extra}`, business.status === "over_budget" || business.status === "conflicts" ? "info" : "ok");
+    } else if (record.status === "refused") {
+      this.setStatus(`Bridge call refused on ${peer.origin}: ${record.observation}`, "error");
     } else {
       this.setStatus(`Peer call failed on ${peer.origin}: ${record.observation}`, "error");
     }
@@ -851,15 +869,18 @@ export class LensPage {
     if (plan.refusal) {
       return { ok: false, reason: plan.refusal };
     }
-    const out = await this.performPeerCall(peer, { ...args, action: plan.action }, plan.action);
+    const out = await this.performPeerCall(peer, { ...args, action: plan.action }, plan.action, plan.args);
     const summary = this.inspectSummary(this.state.lastResult, "all");
     return {
       ...summary,
       tool: "website_call_peer_action",
       peerCall: out.peerCall,
       calledAction: out.peerCall.action,
+      executionStatus: out.peerCall.execution_status,
+      bridgeCall: out.peerCall.bridge_call,
+      businessResult: out.peerCall.business_result,
       requestsSent: 1,
-      note: "The browser asked for approval before the peer call. The read-only call ran on the peer's origin; nothing about the visitor was sent.",
+      note: "The browser asked for approval before the peer call. The read-only call ran on the peer's origin; nothing about the visitor was sent. Report the bridge layer (Bridge call · Verified / Refused / Failed) separately from the business result (for example Plan · Over budget vs Plan · Ready to lock). A verified bridge call never changes the static score.",
     };
   }
 
@@ -996,6 +1017,9 @@ export class LensPage {
             targetOrigin: result.targetOrigin,
             verificationScope: result.verificationScope,
             peerCall: result.verificationScope ? result.verificationScope.peer_call : null,
+            executionStatus: result.verificationScope && result.verificationScope.peer_call ? result.verificationScope.peer_call.execution_status || "not_tested" : "not_tested",
+            bridgeCall: result.verificationScope && result.verificationScope.peer_call ? result.verificationScope.peer_call.bridge_call || null : null,
+            businessResult: result.verificationScope && result.verificationScope.peer_call ? result.verificationScope.peer_call.business_result || null : null,
             peerCallAvailable: Boolean(peerTarget),
             peerCallBridge: peerTarget ? { origin: peerTarget.origin, bridgeUrl: peerTarget.bridgeUrl, agentTools: peerTarget.agentTools } : null,
             counts,
@@ -1040,6 +1064,7 @@ export class LensPage {
         "The score never speaks before the verification scope: say what the browser verified (Manifest, Network, Peer call) before the score, and never call a network 'Conforming and clean' unless there are 0 errors, 0 warnings, 0 unverified checks and the peer call is Verified.",
         "Remote probing contacts another origin only after the visitor approves, and needs that origin to allow cross-origin reads (CORS). If the visitor declines, 0 requests are sent.",
         "A peer call runs one shared read-only action on the peer's own origin after the visitor approves. If they decline, 0 requests are sent.",
+        "A verified bridge call (Bridge call · Verified) is kept apart from the business result (for example Plan · Over budget or Plan · Ready to lock) and never raises the static score. Every bridge message is checked against the approved frame, approved origin and in-flight requestId; a mismatch is ignored or rejected and logged.",
         "Audits and exports live in this browser tab only. There is no server, no account and no history stored.",
         "The assistant's actions never run a probe, a peer call or an export without the visitor's confirmation first.",
       ],
@@ -1128,6 +1153,9 @@ export class LensPage {
       counts: result.counts,
       verificationScope: result.verificationScope,
       peerCall: result.verificationScope ? result.verificationScope.peer_call : null,
+      executionStatus: result.verificationScope && result.verificationScope.peer_call ? result.verificationScope.peer_call.execution_status || "not_tested" : "not_tested",
+      bridgeCall: result.verificationScope && result.verificationScope.peer_call ? result.verificationScope.peer_call.bridge_call || null : null,
+      businessResult: result.verificationScope && result.verificationScope.peer_call ? result.verificationScope.peer_call.business_result || null : null,
       peerCallAvailable: Boolean(peerTarget),
       focus: category || "all",
       findings,
@@ -1366,7 +1394,7 @@ export class LensPage {
     }
   }
 
-  /** Peer-call row under the scope badges: button and plain-language note. */
+  /** Peer-call row under the scope badges: button, plain-language note and the separate bridge / business result lines. */
   renderPeerCall(result) {
     const wrap = this.byId("peer-call");
     const button = this.byId("peer-call-button");
@@ -1375,14 +1403,20 @@ export class LensPage {
     wrap.hidden = false;
     const peer = this.peerCallTarget(result);
     const scope = result.verificationScope && result.verificationScope.peer_call ? result.verificationScope.peer_call : null;
+    const plan = peer ? this.peerCallPlan(peer, {}) : null;
+    const refusedPlan = Boolean(plan && plan.refusal);
     if (button) {
-      button.hidden = !peer;
+      button.hidden = !peer || refusedPlan;
       button.textContent = scope && scope.status === "verified" ? "Call a read-only peer action again" : "Call one read-only peer action";
     }
     let text = "";
     if (peer) {
-      if (scope && scope.status === "verified") {
+      if (refusedPlan) {
+        text = `Peer call refused before contact: ${plan.refusal}`;
+      } else if (scope && scope.status === "verified") {
         text = `Verified on ${scope.target_origin || peer.origin}: ${scope.observation || ""} (${scope.action || "read-only action"})`;
+      } else if (scope && scope.status === "refused") {
+        text = `Refused on ${peer.origin}: ${scope.observation || "the peer refused the action"}. Next action: ${scope.next_action || "check the shared actions and callerOrigins"}`;
       } else if (scope && scope.status === "failed") {
         text = `Failed on ${peer.origin}: ${scope.observation || "no answer"}. Next action: ${scope.next_action || "retry or check the peer bridge"}`;
       } else {
@@ -1400,6 +1434,64 @@ export class LensPage {
       text = "Same-origin read: CORS and a cross-origin peer call stay Unverified here. Probe Endpoint Primer (https://endpoint-primer.pages.dev/) to test them.";
     }
     if (note) note.textContent = text;
+    this.renderPeerLayers(scope);
+  }
+
+  /**
+   * The two result layers shown after a peer call: the bridge response
+   * (`Bridge call · Verified (quote_plan)`) and the business result
+   * (`Plan · Over budget` / `Plan · Ready to lock`). They are displayed at the
+   * same time and never merged into the static score.
+   */
+  renderPeerLayers(scope) {
+    const holder = this.byId("peer-result");
+    const bridgeBadge = this.byId("bridge-call-badge");
+    const bridgeDetail = this.byId("bridge-call-detail");
+    const businessBadge = this.byId("business-badge");
+    const businessDetail = this.byId("business-detail");
+    const alternatives = this.byId("peer-alternatives");
+    const security = this.byId("peer-security-note");
+    const active = Boolean(scope && scope.status && scope.status !== "not_tested" && (scope.bridge_call || scope.business_result));
+    if (holder) holder.hidden = !active;
+    if (!active) return;
+    const execution = scope.execution_status || (scope.status === "verified" ? "succeeded" : scope.status === "refused" ? "refused" : "failed");
+    const bridge = scope.bridge_call || { label: `Bridge call · ${scope.status}`, execution_status: execution };
+    if (bridgeBadge) {
+      bridgeBadge.textContent = bridge.label;
+      bridgeBadge.dataset.status = execution;
+      bridgeBadge.className = `scope-badge bridge-badge bridge-status-${execution}`;
+    }
+    if (bridgeDetail) {
+      const argKeys = scope.action_args ? Object.keys(scope.action_args) : [];
+      const parts = [`execution_status: ${execution}`];
+      if (argKeys.length) parts.push(`args: ${JSON.stringify(scope.action_args)}`);
+      bridgeDetail.textContent = parts.join(" · ");
+    }
+    const business = scope.business_result;
+    if (businessBadge && business) {
+      businessBadge.textContent = business.label || "Result · Not recorded";
+      businessBadge.dataset.status = business.status || "received";
+      const tone = business.status === "ready_to_lock" ? "ok"
+        : business.status === "over_budget" || business.status === "conflicts" ? "warn"
+          : business.status === "refused" ? "error" : "info";
+      businessBadge.className = `scope-badge business-badge business-tone-${tone}`;
+    }
+    if (businessDetail) {
+      businessDetail.textContent = business ? (business.summary || "") : "No business result was recorded.";
+    }
+    if (alternatives) {
+      const list = business && Array.isArray(business.alternatives) ? business.alternatives : [];
+      alternatives.hidden = list.length === 0;
+      alternatives.textContent = list.length ? `Alternatives: ${list.map((item) => item.label).join(" · ")}` : "";
+    }
+    if (security) {
+      const log = Array.isArray(scope.security_log) ? scope.security_log : [];
+      security.hidden = log.length === 0;
+      if (log.length) {
+        const codes = [...new Set(log.map((entry) => entry.code))].join(", ");
+        security.textContent = `Security log: ${log.length} bridge message${log.length === 1 ? "" : "s"} ignored or rejected (${codes}).`;
+      }
+    }
   }
 
   /** Verification scope strip shown when a live probe is Blocked. */

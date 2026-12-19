@@ -1,0 +1,33 @@
+{
+  "brand": "SplitTrip Mock Peer (AgentLens test fixture)",
+  "networks": [
+    {
+      "name": "splittrip_mock",
+      "front_man": "consensus_agent",
+      "hocon": "./splittrip_mock.network.json",
+      "description": "Mock SplitTrip peer used by AgentLens's local dual-origin bridge test. Prices one sample plan (tokyo-osaka) and reports canLock and the over-budget line.",
+      "tags": [
+        "test-fixture",
+        "splittrip-mock"
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://api.otari.ai/api/v1",
+    "mock": false,
+    "byok_router": "https://api.otari.ai/api/v1"
+  },
+  "allowed_peers": [],
+  "peer_policy": {
+    "mode": "closed",
+    "deny_origins": [],
+    "note": "Test fixture only. One read-only bridge action, quote_plan, is shared with the listed caller origins."
+  },
+  "actions": {
+    "version": 1,
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "quote_plan"
+    ]
+  }
+}

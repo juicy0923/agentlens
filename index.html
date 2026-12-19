@@ -104,6 +104,20 @@
             <div id="peer-call" class="peer-call" hidden>
               <button id="peer-call-button" type="button" class="secondary-button" hidden>Call one read-only peer action</button>
               <p id="peer-call-note" class="muted small"></p>
+              <div id="peer-result" class="peer-result" hidden aria-live="polite">
+                <div class="peer-layer">
+                  <span class="peer-layer-kind">Bridge response</span>
+                  <span id="bridge-call-badge" class="scope-badge bridge-badge" data-layer="bridge"></span>
+                  <span id="bridge-call-detail" class="muted small"></span>
+                </div>
+                <div class="peer-layer">
+                  <span class="peer-layer-kind">Business result</span>
+                  <span id="business-badge" class="scope-badge business-badge" data-layer="business"></span>
+                  <span id="business-detail" class="muted small"></span>
+                </div>
+                <p id="peer-alternatives" class="muted small" hidden></p>
+                <p id="peer-security-note" class="muted small" hidden></p>
+              </div>
             </div>
           </div>
           <div class="facts-card">
@@ -117,7 +131,7 @@
 
         <div class="report-actions">
           <h3 class="subhead">Export</h3>
-          <p class="muted">Reports are generated in your browser and downloaded to your device. Exporting asks for your approval first. The JSON report carries reusable evidence: <code>caller_origin</code>, <code>target_origin</code>, <code>checked_at</code>, <code>verification_scope</code> (manifest, network, peer_call) and <code>checks</code> with each rule's status, path, observation and next action.</p>
+          <p class="muted">Reports are generated in your browser and downloaded to your device. Exporting asks for your approval first. The JSON report carries reusable evidence: <code>caller_origin</code>, <code>target_origin</code>, <code>checked_at</code>, <code>action</code>, <code>execution_status</code>, <code>business_result</code>, <code>verification_scope</code> (manifest, network, peer_call) and <code>checks</code> with each rule's status, path, observation and next action. API keys, Bearer tokens and auth headers are never included.</p>
           <div class="button-row">
             <button id="export-md" type="button" class="primary-button">Export Markdown report</button>
             <button id="export-json" type="button" class="secondary-button">Export JSON report</button>
@@ -182,7 +196,7 @@
           <h2 id="how-title">How the score works</h2>
         </div>
         <p class="section-note">The static audit checks 17 rules in five categories, weighted to 100. A failed rule deducts its full weight, a warning deducts half, and checks marked <em>unverified</em> (such as CORS on a same-origin or pasted network) deduct nothing but are named in the report.</p>
-        <p class="section-note"><strong>Verification scope comes first.</strong> Above the score ring AgentLens always shows three badges — <code>Manifest · Readable / Unverified / Blocked</code>, <code>Network · Readable / Unverified / Blocked</code> and <code>Peer call · Not tested / Verified / Failed</code>. The verdict never says “Conforming and clean” while any warning or unverified check remains, or before a read-only peer call has actually run. Rule <strong>PC1 (Peer call)</strong> sits outside the 0–100 static score: it reads the peer's action bridge on the peer's own origin, calls one shared read-only action after your approval, and records the origin, URL, time, observation and next action.</p>
+        <p class="section-note"><strong>Verification scope comes first.</strong> Above the score ring AgentLens always shows three badges — <code>Manifest · Readable / Unverified / Blocked</code>, <code>Network · Readable / Unverified / Blocked</code> and <code>Peer call · Not tested / Verified / Refused / Failed</code>. The verdict never says “Conforming and clean” while any warning or unverified check remains, or before a read-only peer call has actually run. Rule <strong>PC1 (Peer call)</strong> sits outside the 0–100 static score: it reads the peer's action bridge on the peer's own origin, calls one shared read-only action after your approval, and records the origin, URL, time, observation and next action. <strong>Bridge call</strong> (<code>Bridge call · Verified (quote_plan)</code>) and <strong>Business result</strong> (<code>Plan · Over budget</code> → <code>Plan · Ready to lock</code>) are shown side by side and never raise the static score. Every bridge message is checked against the approved frame (<code>event.source</code>), approved origin (<code>event.origin</code>) and in-flight <code>requestId</code>; a mismatch is ignored or rejected and written to the security log.</p>
         <div class="table-wrap">
           <table>
             <thead><tr><th scope="col">Category</th><th scope="col">Weight</th><th scope="col">What it checks</th></tr></thead>

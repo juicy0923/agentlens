@@ -142,7 +142,7 @@ class SiteActions {
   static peerCallAction() {
     return {
       name: "call_peer_action",
-      description: "After the visitor approves, open the audited cross-origin peer's own action bridge in a hidden frame on the peer's origin and call one shared read-only action (for example Endpoint Primer's list_terms) to verify the peer call (rule PC1). Only works when the current audit is a live cross-origin probe whose manifest publishes actions.bridge with shared read actions; returns {ok:false, reason} otherwise. The browser asks the visitor to confirm the destination origin and action first; if they decline, 0 requests are sent. Nothing about the visitor is sent. The static score does not change: the Peer call badge becomes Verified or Failed and the JSON report records the origin, URL, checked_at, observation and next action.",
+      description: "After the visitor approves, open the audited cross-origin peer's own action bridge in a hidden frame on the peer's origin and call one shared read-only action (for example Endpoint Primer's list_terms, or SplitTrip's quote_plan with scenarioId and optional transitId, stayId, splitMode) to verify the peer call (rule PC1). Only works when the current audit is a live cross-origin probe whose manifest publishes actions.bridge with shared read actions; returns {ok:false, reason} otherwise. The browser asks the visitor to confirm the destination origin and action first; if they decline, 0 requests are sent. Nothing about the visitor is sent. The static score does not change: the result separates the bridge layer (executionStatus, bridgeCall label such as Bridge call · Verified (quote_plan) / Refused / Failed) from the business result (businessResult, for example Plan · Over budget → Plan · Ready to lock); the JSON report records action, execution_status, business_result, origin, URL, checked_at, observation and next action.",
       effect: "irreversible",
       inputSchema: {
         type: "object",
@@ -150,7 +150,27 @@ class SiteActions {
           action: {
             type: "string",
             maxLength: 80,
-            description: "Optional read-only action name from the peer manifest's actions.agentTools, such as list_terms. Leave out to call the peer bridge's first shared read-only action.",
+            description: "Optional read-only action name from the peer manifest's actions.agentTools, such as list_terms or quote_plan. Leave out to call list_terms, quote_plan, or the peer bridge's first shared read-only action.",
+          },
+          scenarioId: {
+            type: "string",
+            maxLength: 120,
+            description: "Optional argument for quote_plan: the scenario id the peer understands (for SplitTrip, tokyo-osaka).",
+          },
+          transitId: {
+            type: "string",
+            maxLength: 120,
+            description: "Optional argument for quote_plan: a transit option id.",
+          },
+          stayId: {
+            type: "string",
+            maxLength: 120,
+            description: "Optional argument for quote_plan: a stay id (use an alternative's stay_id to re-check a plan after Plan · Over budget).",
+          },
+          splitMode: {
+            type: "string",
+            maxLength: 120,
+            description: "Optional argument for quote_plan: how shared costs are split (for example equal or budget_weighted).",
           },
         },
         additionalProperties: false,

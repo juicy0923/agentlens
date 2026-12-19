@@ -1,8 +1,8 @@
 # AgentLens — See what your browser can verify before you connect to an Open Agentic Web peer
 
-AgentLens is a community tool for the open agentic web: point it at any **Open Agentic Website**, or paste a `.network.json`, and it shows the **verification scope first** — `Manifest · Readable / Unverified / Blocked`, `Network · Readable / Unverified / Blocked`, `Peer call · Not tested / Verified / Failed` — then audits the published agent network against the Worldwide Agentic Web MVP profile (Profile 0.3), draws an interactive topology diagram, and gives a **0–100 static Trust & Spec Score with a letter grade (A+ to F)** — plus an evidence report and a Trust Badge that carries the check date, unverified count and peer-call state.
+AgentLens is a community tool for the open agentic web: point it at any **Open Agentic Website**, or paste a `.network.json`, and it shows the **verification scope first** — `Manifest · Readable / Unverified / Blocked`, `Network · Readable / Unverified / Blocked`, `Peer call · Not tested / Verified / Refused / Failed` — then audits the published agent network against the Worldwide Agentic Web MVP profile (Profile 0.3), draws an interactive topology diagram, and gives a **0–100 static Trust & Spec Score with a letter grade (A+ to F)** — plus an evidence report and a Trust Badge that carries the check date, unverified count and peer-call state.
 
-The verdict never says “Conforming and clean” while any warning or unverified check remains, or before a read-only peer call has actually run. Every finding card shows the **exact URL or JSON path**, the **observation**, and **one next action**.
+The verdict never says “Conforming and clean” while any warning or unverified check remains, or before a read-only peer call has actually run. Every finding card shows the **exact URL or JSON path**, the **observation**, and **one next action**. A peer call is shown in two separate layers: the **bridge layer** (`Bridge call · Verified (quote_plan)` / `Refused` / `Failed`) and the **business layer** (`Plan · Over budget` → `Plan · Ready to lock`). A verified bridge call never raises the static score.
 
 AgentLens is also **itself a conforming Open Agentic Website**:
 
@@ -19,9 +19,9 @@ AgentLens is also **itself a conforming Open Agentic Website**:
 
 1. **Choose a target** — this site; **Endpoint Primer · Cross-origin peer (live)** at `https://endpoint-primer.pages.dev/` (the featured representative target, a real different origin); SplitTrip and AgentLens’s own public URL marked honestly as **same origin** (their CORS stays unverified); two built-in samples (one compliant, one deliberately flawed); any public URL you approve; or a pasted `.network.json`.
 2. **Verification scope, then score** — three badges above the score ring name what the browser actually verified. Below them, 17 weighted static checks in five categories (see below), an honest verdict, and finding cards with path, observation and next action.
-3. **Peer call (rule PC1, outside the static score)** — after approval, AgentLens opens a live cross-origin peer’s own action bridge in a hidden frame and calls one shared read-only action (for Endpoint Primer: `list_terms`). Success flips the badge to `Peer call · Verified` and records the origin, bridge URL, checked_at, observation and next action; failure shows `Peer call · Failed` with what to check.
+3. **Peer call (rule PC1, outside the static score)** — after approval, AgentLens opens a live cross-origin peer’s own action bridge in a hidden frame and calls one shared read-only action (for Endpoint Primer: `list_terms`; for a SplitTrip-style peer: `quote_plan` with `scenarioId` and optional `transitId`, `stayId`, `splitMode`). Every bridge `message` is checked strictly: `event.source === iframe.contentWindow`, `event.origin === approvedOrigin`, and `data.requestId === currentRequestId`. A mismatch is ignored or rejected at once (fail closed) and written to the security log — it is never shown as Verified. The bridge layer and the business layer are displayed side by side: for example `Bridge call · Verified (quote_plan)` and `Plan · Over budget` (`A is ¥1,237 over budget`, with the two alternatives) at the same time; re-querying with an alternative can update the business result to `Plan · Ready to lock`. `Verified` appears only when the approved read-only action returned a valid result; an action the peer refuses shows `Bridge call · Refused`. The static score never changes.
 4. **Agent topology** — an accessible SVG diagram of agents, peer networks, MCP servers, site actions and tools, with call cycles highlighted. Select any node to see its role, description and an instructions excerpt.
-5. **Export** — Markdown or JSON evidence report (asks for your approval first) and a copyable Trust Badge SVG with the check date and `unverified: N`.
+5. **Export** — Markdown or JSON evidence report (asks for your approval first) and a copyable Trust Badge SVG with the check date and `unverified: N`. The JSON report adds `action`, `execution_status` and `business_result` to `caller_origin`, `target_origin`, `checked_at`, `verification_scope` and `checks`, and sanitizes every field: API keys, Bearer tokens and auth headers are replaced with `[REDACTED]` and never appear in a report or evidence object.
 6. **Ask the AgentLens assistant** — the site’s own agent network answers in the visitor’s browser, on the visitor’s key. The lead question is **“What would stop me from connecting this peer?”**
 
 ## The agent network
@@ -39,8 +39,8 @@ All six site actions are registered by `site-actions.js`, which wraps the page o
 
 Three actions are marked `irreversible` and always open a confirmation dialog that shows the destination and the exact arguments before anything runs; declining sends **0 requests** to the destination origin and changes nothing:
 
-- `probe_remote_target` — contacting another origin to read its `agent-manifest.json` and network file (a plain `GET`, credentials omitted)
-- `call_peer_action` — opening the peer’s action bridge on its own origin and calling one shared read-only action (`list_terms` on Endpoint Primer); only works for a live cross-origin peer with `actions.bridge`
+- `probe_remote_target` — contacting another origin to read its `agent-manifest.json` and network file (a plain `GET`, credentials omitted, `redirect: "error"`)
+- `call_peer_action` — opening the peer’s action bridge on its own origin and calling one shared read-only action (`list_terms` on Endpoint Primer; `quote_plan` on SplitTrip-style peers with `scenarioId`, `transitId`, `stayId`, `splitMode`); only works for a live cross-origin peer with `actions.bridge`
 - `export_audit_report` — generating and downloading a report file
 
 The page’s own “Probe URL”, “Call one read-only peer action” and “Export” buttons show the same confirmation dialog. The dialog text and detail rows say explicitly that declining sends 0 requests; tests cover this refusal path (`tests/scope.test.mjs`).
@@ -61,7 +61,7 @@ Grades: **A+** 95–100 · **A** 88–94 · **B** 78–87 · **C** 68–77 · **
 
 **Honest verdict.** `AgentLensAudit.verdictFor` reads the counts and the verification scope: `Blocked · … errors …` when anything fails, `Readable · N warnings · M unverified · peer call not tested` when warnings remain, `Files loaded · M unverified · …` when only unverified checks remain, and `Conforming and clean` only when there are 0 errors, 0 warnings, 0 unverified checks and the peer call is Verified.
 
-**Verification scope.** `result.verificationScope` records `manifest` and `network` (`readable / unverified / blocked`) and `peer_call` (`not_tested / verified / failed`, rule `PC1`, action, bridge URL, `checked_at`, observation, next action). The static JSON report also carries `caller_origin`, `target_origin`, `checked_at`, `verification_scope` and `checks` (rule id, status, category, path, observation, next_action).
+**Verification scope.** `result.verificationScope` records `manifest` and `network` (`readable / unverified / blocked`) and `peer_call` (`not_tested / verified / refused / failed`, rule `PC1`, action, execution_status, bridge_call, business_result, bridge URL, action args, request id, security log, `checked_at`, observation, next action). The static JSON report also carries `caller_origin`, `target_origin`, `checked_at`, `action`, `execution_status`, `business_result`, `verification_scope` and `checks` (rule id, status, category, path, observation, next_action). Every string and sensitive object key is sanitized before it leaves the report builder.
 
 The audit is static and defensive: pasted network JSON is untrusted data, every value is type-checked and clipped, nothing is evaluated, and findings are rendered with `textContent` only. A live probe or peer call only runs after the visitor confirms, and declining sends 0 requests.
 
@@ -69,6 +69,8 @@ The audit is static and defensive: pasted network JSON is untrusted data, every 
 
 - AgentLens has no server, no account and no analytics. Audits, exports and the topology live in the browser tab.
 - The visitor’s LLM key is kept in this browser by the runtime’s ⚙ AI model settings (origin-scoped) and is sent only to the router the visitor chooses. It is never placed in a URL, a prompt, a report or a probe request. “Delete setup” in the settings removes it.
+- Reports and evidence objects are sanitized: API-key patterns (`sk-…`, `otk_…`, `AIza…`, `ghp_…`, `xox…`), `Bearer …` tokens and sensitive header keys (`authorization`, `x-api-key`, `api_key`, …) are replaced with `[REDACTED]`. Raw peer return values are never stored in a report — only the clipped business result (label, summary, over-budget travelers, alternatives).
+- Bridge messages that fail the source/origin/requestId check are ignored or rejected and kept only as short security-log entries (code, action, clipped reason) — never as Verified.
 - A remote probe only happens after the visitor confirms the destination origin. It sends a plain `GET` with `credentials: "omit"` to that origin’s `agent-manifest.json` and network file. The target must allow cross-origin reads (CORS); if it does not, AgentLens says so and suggests pasting the JSON instead.
 - The site loads no third-party scripts or fonts.
 
@@ -92,6 +94,10 @@ node conformance/check_site.mjs https://juicy0923.github.io/agentlens/
 
 The published files pass the Stage 1 file checks (S1, S2, M1–M5, L1, N1–N12, F1, R1). The page check (P1–P6) drives the page in headless Chrome.
 
+### Local dual-origin bridge check (SplitTrip-style mock peer)
+
+`tests/fixtures/splittrip_mock/` is a small SplitTrip-style peer that shares **only** a read-only `quote_plan` bridge action (`scenarioId`, optional `transitId`, `stayId`, `splitMode`) and returns `canLock: false` with `A is ¥1,237 over budget` for Namba River Hotel + equal, and `canLock: true` for the switch-stays alternative (Shin-Imamiya Inn). Serve this folder on a second loopback origin (`127.0.0.1:8089`) with CORS and the `runtime/` folder from this site at `/runtime/`, serve this site on `127.0.0.1:8088`, then probe `http://127.0.0.1:8089/` and call `quote_plan`. The bridge `callerOrigins` allows `http://127.0.0.1:8088` (and `8188` fallback) and `https://juicy0923.github.io`. The node tests cover the same bridge protocol with an in-memory fake bridge; the Chrome dual-origin run is kept in `scratch_agentlens/v3/dual_origin_test.mjs` and was 28/28 PASS.
+
 ## Files
 
 ```text
@@ -101,7 +107,7 @@ js/app.js                  App.page: state, auditing, probing, exports, dialogs,
 js/audit.js                static audit engine: checks, score, grade, findings, topology
 js/graph.js                SVG topology diagram and Trust Badge builder
 js/report.js               Markdown / JSON evidence report builder
-js/peer-call.js            read-only peer call over the runtime action bridge (nsdeploy-actions-v1)
+js/peer-call.js            read-only peer call over the runtime action bridge (nsdeploy-actions-v1): strict source/origin/requestId checks, security log, bridge vs business result
 js/samples.js              built-in targets (Endpoint Primer cross-origin, SplitTrip same-origin) and sample networks
 site.js                    boots the runtime; confirmation dialogs for irreversible actions
 site-actions.js            registers the five website_* actions
@@ -112,7 +118,7 @@ agent-manifest.json        public manifest
 links.json                 public link map
 agent-mcp.json, .well-known/, bridge/   generated discovery and bridge files
 runtime/                   browser runtime (copied unchanged from agentify-website)
-tests/                     Node tests (audit engine, verification scope, verdict, badge, report fields, refusal = 0 requests) and fixtures for the captured Endpoint Primer public files
+tests/                     Node tests (37): audit engine, verification scope, verdict, badge, peer-call source/origin/requestId rejection, SplitTrip-style quote_plan Bridge call + Plan · Over budget → Plan · Ready to lock, JSON evidence + secret redaction, refusal = 0 requests, credentials/redirect options; fixtures for the captured Endpoint Primer files and the SplitTrip-style mock bridge peer (tests/fixtures/splittrip_mock/)
 ```
 
 Rebuild the network after editing `agentlens.hocon`:
@@ -122,7 +128,7 @@ node skills/agentify-website/scripts/build_network.mjs agentlens.hocon --manifes
 node --test "tests/*.test.mjs"
 ```
 
-20 tests pass, including the captured Endpoint Primer live files (95/A+, one `GR1` warning, honest verdict, `Peer call · Not tested` → `Peer call · Verified` after a peer call), the badge date/unverified count, the JSON evidence fields, and the refusal path (declining a probe or peer call sends 0 requests).
+37 tests pass, including the captured Endpoint Primer live files (95/A+, one `GR1` warning, honest verdict, `Peer call · Not tested` → `Peer call · Verified` after a peer call), strict rejection of `event.source` / `event.origin` / `requestId` mismatches, the SplitTrip-style `quote_plan` bridge/business separation (`Bridge call · Verified (quote_plan)` + `Plan · Over budget` → `Plan · Ready to lock`) with the static score unchanged, the JSON evidence fields and secret sanitization, and the refusal path (declining a probe or peer call sends 0 requests). A local dual-origin Chrome check (`127.0.0.1:8088` AgentLens ↔ `127.0.0.1:8089` SplitTrip-style mock bridge, 28/28 PASS) verifies the same flow against the real runtime bridge protocol.
 
 ## Credits
 

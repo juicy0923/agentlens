@@ -251,6 +251,7 @@ export class LensGraph {
     const peer = scope.peer_call || {};
     const status = peer.status || "not_tested";
     if (status === "verified") return "peer call: verified";
+    if (status === "refused") return "peer call: refused";
     if (status === "failed") return "peer call: failed";
     return "peer call: not tested";
   }

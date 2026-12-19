@@ -9,6 +9,7 @@
  * The audit is read-only and defensive: a pasted network is untrusted data, so
  * every value is type-checked, clipped and never evaluated.
  */
+import { PeerCall } from "./peer-call.js";
 
 /** Small, side-effect-free helpers. */
 class LensText {
@@ -68,7 +69,7 @@ export class AgentLensAudit {
   static SCOPE_LABELS = {
     manifest: { readable: "Manifest · Readable", unverified: "Manifest · Unverified", blocked: "Manifest · Blocked" },
     network: { readable: "Network · Readable", unverified: "Network · Unverified", blocked: "Network · Blocked" },
-    peer_call: { not_tested: "Peer call · Not tested", verified: "Peer call · Verified", failed: "Peer call · Failed" },
+    peer_call: { not_tested: "Peer call · Not tested", verified: "Peer call · Verified", refused: "Peer call · Refused", failed: "Peer call · Failed" },
   };
 
   /** Categories, in display order. */
@@ -261,7 +262,7 @@ export class AgentLensAudit {
     const group = AgentLensAudit.SCOPE_LABELS[kind] || {};
     const base = group[status] || `${kind} · ${status}`;
     const name = typeof action === "string" ? action.trim() : "";
-    if (kind === "peer_call" && status === "verified" && name) {
+    if (kind === "peer_call" && (status === "verified" || status === "refused") && name) {
       return `${base} (${LensText.clip(name, 60)})`;
     }
     return base;
@@ -287,6 +288,9 @@ export class AgentLensAudit {
   static peerNextAction(status, { targetOrigin, callerOrigin, manifestActions, source }) {
     if (status === "verified") {
       return "None — the read-only peer action ran in your browser.";
+    }
+    if (status === "refused") {
+      return "The peer refused this action. Check that it is a read-only action shared with this origin (callerOrigins) before trying another.";
     }
     if (status === "failed") {
       return "Keep the peer call as failed until the bridge answers; check framing, callerOrigins and the action name.";
@@ -328,7 +332,7 @@ export class AgentLensAudit {
       networkStatus = context.blocked ? "blocked" : kind === "builtin" ? "unverified" : "readable";
     }
     const peerRaw = String(exPeer.status || "not_tested");
-    const peerStatus = ["verified", "failed", "not_tested"].includes(peerRaw) ? peerRaw : "not_tested";
+    const peerStatus = ["verified", "refused", "failed", "not_tested"].includes(peerRaw) ? peerRaw : "not_tested";
     const peer = AgentLensAudit.peerCallRecord({
       ...exPeer,
       status: peerStatus,
@@ -363,23 +367,21 @@ export class AgentLensAudit {
   static peerCallRecord(peerCall, result) {
     const input = LensText.isPlain(peerCall) ? peerCall : {};
     const raw = String(input.status || "not_tested");
-    const status = ["verified", "failed", "not_tested"].includes(raw) ? raw : raw === "pass" ? "verified" : raw === "fail" ? "failed" : "not_tested";
+    const status = ["verified", "refused", "failed", "not_tested"].includes(raw) ? raw : raw === "pass" ? "verified" : raw === "fail" ? "failed" : "not_tested";
     const fallbackTarget = result && result.targetOrigin ? result.targetOrigin : null;
     const fallbackCaller = result && result.callerOrigin ? result.callerOrigin : null;
     const checkedAt = typeof input.checked_at === "string" ? input.checked_at : typeof input.checkedAt === "string" ? input.checkedAt : null;
-    const action = LensText.str(input.action) || null;
-    return {
+    const nextAction = LensText.str(input.next_action) || LensText.str(input.nextAction) || AgentLensAudit.peerNextAction(status, {});
+    // PeerCall.record keeps the bridge layer (execution_status, bridge_call) and
+    // the business layer (business_result) separate; re-normalizing is idempotent.
+    return PeerCall.record({
+      ...input,
       status,
-      label: AgentLensAudit.scopeLabel("peer_call", status, action),
-      rule: "PC1",
-      action,
-      path: LensText.str(input.path) || LensText.str(input.bridgeUrl) || null,
       checked_at: checkedAt,
-      observation: LensText.str(input.observation) || (status === "not_tested" ? "No read-only peer action was called in this browser." : ""),
-      next_action: LensText.str(input.next_action) || LensText.str(input.nextAction) || AgentLensAudit.peerNextAction(status, {}),
+      next_action: nextAction,
       target_origin: LensText.str(input.target_origin) || LensText.str(input.targetOrigin) || fallbackTarget,
       caller_origin: LensText.str(input.caller_origin) || LensText.str(input.callerOrigin) || fallbackCaller,
-    };
+    }, { targetOrigin: fallbackTarget, callerOrigin: fallbackCaller });
   }
 
   /**
@@ -433,7 +435,10 @@ export class AgentLensAudit {
     const unverified = Number(counts.unverified) || 0;
     const scope = input && LensText.isPlain(input.verification) ? input.verification : {};
     const peerStatus = scope.peer_call ? scope.peer_call.status : "not_tested";
-    const peer = peerStatus === "verified" ? "peer call verified" : peerStatus === "failed" ? "peer call failed" : "peer call not tested";
+    const peer = peerStatus === "verified" ? "peer call verified"
+      : peerStatus === "refused" ? "peer call refused"
+        : peerStatus === "failed" ? "peer call failed"
+          : "peer call not tested";
     const many = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
     if (fail > 0) {
       return `Blocked · ${many(fail, "error")} · ${many(warn, "warning")} · ${unverified} unverified · ${peer}. Do not connect until the errors are fixed.`;

@@ -1,0 +1,33 @@
+{
+  "metadata": {
+    "description": "Mock SplitTrip peer for AgentLens's local dual-origin bridge test (fixture data, illustrative only)."
+  },
+  "tools": [
+    {
+      "name": "consensus_agent",
+      "function": {
+        "description": "Prices a sample trip plan and reports whether the group can lock it, who is over budget and the alternatives.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "string",
+              "description": "The pricing request."
+            }
+          },
+          "required": [
+            "request"
+          ]
+        }
+      },
+      "instructions": "Call website_quote_plan to price the tokyo-osaka scenario. Report canLock, overBudget, who is over budget and the alternatives. Sample fares and stay rates are illustrative only.",
+      "tools": [
+        "website_quote_plan"
+      ]
+    },
+    {
+      "name": "website_quote_plan",
+      "toolbox": "website_quote_plan"
+    }
+  ]
+}
