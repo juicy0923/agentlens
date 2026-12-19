@@ -258,7 +258,7 @@ export class LensGraph {
   /**
    * Build the shareable Trust Badge SVG snippet for an audit result.
    *
-   * The badge carries the check date, the number of unverified checks and the
+   * The badge carries the check date, warning and unverified counts, and the
    * peer-call state, so it never claims more than the browser verified.
    *
    * :param result: The audit result.
@@ -270,9 +270,10 @@ export class LensGraph {
     const colour = BADGE_GRADE_COLOURS[grade] || "#dce7f3";
     const name = LensGraph.escapeXml(String(result.network && result.network.name ? result.network.name : "agent-network").slice(0, 24));
     const checked = LensGraph.checkDate(result);
+    const warnings = result.counts && Number.isFinite(result.counts.warn) ? result.counts.warn : 0;
     const unverified = result.counts && Number.isFinite(result.counts.unverified) ? result.counts.unverified : 0;
     const peer = LensGraph.peerCallPhrase(result);
-    const label = LensGraph.escapeXml(`AgentLens Trust Score: ${score}/100 (${grade}) · checked ${checked} · unverified: ${unverified} · ${peer}`);
+    const label = LensGraph.escapeXml(`AgentLens Trust Score: ${score}/100 (${grade}) · checked ${checked} · warnings: ${warnings} · unverified: ${unverified} · ${peer}`);
     return [
       `<svg xmlns="http://www.w3.org/2000/svg" width="310" height="96" viewBox="0 0 310 96" role="img" aria-label="${label}">`,
       `  <rect x="0.5" y="0.5" width="309" height="95" rx="14" fill="#132b4f" stroke="#0b1e3a"/>`,
@@ -281,7 +282,7 @@ export class LensGraph {
       `  <text x="70" y="24" font-family="system-ui,Segoe UI,sans-serif" font-size="10" font-weight="600" letter-spacing="1.4" fill="#b8cce4">AGENTLENS TRUST</text>`,
       `  <text x="70" y="46" font-family="system-ui,Segoe UI,sans-serif" font-size="16" font-weight="800" fill="#ffffff">${score}/100</text>`,
       `  <text x="146" y="46" font-family="system-ui,Segoe UI,sans-serif" font-size="11.5" fill="#e2eaf4">${name}</text>`,
-      `  <text x="70" y="66" font-family="system-ui,sans-serif" font-size="10" fill="#b8cce4">checked ${checked} · unverified: ${unverified}</text>`,
+      `  <text x="70" y="66" font-family="system-ui,sans-serif" font-size="10" fill="#b8cce4">checked ${checked} · warnings: ${warnings} · unverified: ${unverified}</text>`,
       `  <text x="70" y="82" font-family="system-ui,sans-serif" font-size="10" fill="#b8cce4">${peer}</text>`,
       `</svg>`,
     ].join("\n");

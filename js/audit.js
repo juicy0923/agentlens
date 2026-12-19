@@ -257,9 +257,14 @@ export class AgentLensAudit {
    * :param status: The state key.
    * :return: Text such as "Manifest · Readable".
    */
-  static scopeLabel(kind, status) {
+  static scopeLabel(kind, status, action = null) {
     const group = AgentLensAudit.SCOPE_LABELS[kind] || {};
-    return group[status] || `${kind} · ${status}`;
+    const base = group[status] || `${kind} · ${status}`;
+    const name = typeof action === "string" ? action.trim() : "";
+    if (kind === "peer_call" && status === "verified" && name) {
+      return `${base} (${LensText.clip(name, 60)})`;
+    }
+    return base;
   }
 
   /**
@@ -362,11 +367,12 @@ export class AgentLensAudit {
     const fallbackTarget = result && result.targetOrigin ? result.targetOrigin : null;
     const fallbackCaller = result && result.callerOrigin ? result.callerOrigin : null;
     const checkedAt = typeof input.checked_at === "string" ? input.checked_at : typeof input.checkedAt === "string" ? input.checkedAt : null;
+    const action = LensText.str(input.action) || null;
     return {
       status,
-      label: AgentLensAudit.scopeLabel("peer_call", status),
+      label: AgentLensAudit.scopeLabel("peer_call", status, action),
       rule: "PC1",
-      action: LensText.str(input.action) || null,
+      action,
       path: LensText.str(input.path) || LensText.str(input.bridgeUrl) || null,
       checked_at: checkedAt,
       observation: LensText.str(input.observation) || (status === "not_tested" ? "No read-only peer action was called in this browser." : ""),
@@ -828,7 +834,7 @@ export class AgentLensAudit {
     if (fromAgents.size === 0) {
       push({ id: "GR1", category: "grounding", title: "Agents can use a grounded capability", weight: 10, status: "warn",
         path: toolsPath, nextAction: "List at least one MCP server, site action, coded or toolbox tool in an agent's tools, or document that shared bridge actions are granted by the runtime.",
-        detail: "No MCP server, site action, coded tool or toolbox tool is listed by an agent. The network cannot call grounded capabilities." });
+        detail: "No grounded tools declared in the network file (no MCP server, site action, coded tool or toolbox tool is listed by an agent); a shared bridge read-only action may still respond." });
     } else {
       push({ id: "GR1", category: "grounding", title: "Agents can use a grounded capability", weight: 10, status: "pass",
         path: toolsPath, nextAction: "No action needed.",

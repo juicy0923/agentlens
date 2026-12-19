@@ -129,8 +129,8 @@ test("reports and badges are generated from a result", () => {
     assert.ok(typeof check.next_action === "string" && check.next_action.length > 0, `missing next_action on ${check.id}`);
   }
   const badge = LensGraph.badgeSvg(result);
-  assert.match(badge, /aria-label="AgentLens Trust Score: \d+\/100 \(F\) · checked \d{4}-\d{2}-\d{2} · unverified: \d+ · peer call: not tested"/);
-  assert.match(badge, /checked \d{4}-\d{2}-\d{2} · unverified: \d+/);
+  assert.match(badge, /aria-label="AgentLens Trust Score: \d+\/100 \(F\) · checked \d{4}-\d{2}-\d{2} · warnings: \d+ · unverified: \d+ · peer call: not tested"/);
+  assert.match(badge, /checked \d{4}-\d{2}-\d{2} · warnings: 5 · unverified: 0/);
   assert.match(LensReport.filename(result, "json"), /^agentlens-report-field-ops-sample-\d{8}-\d{4}\.json$/);
 });
 

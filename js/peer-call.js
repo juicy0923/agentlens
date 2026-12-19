@@ -13,6 +13,20 @@
 
 export const PEER_BRIDGE_PROTOCOL = "nsdeploy-actions-v1";
 
+/** Origin of a URL, or its raw text when it cannot be parsed. */
+export function urlOrigin(url) {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return String(url);
+  }
+}
+
+/** Error text when a manifest reference leaves the visitor-approved origin. */
+export function crossOriginBlockMessage(approvedOrigin, url) {
+  return `Cross-origin redirect/reference blocked: expected ${approvedOrigin}, got ${urlOrigin(url)}`;
+}
+
 /** Small text helpers; values come from the peer and are treated as data. */
 class PeerText {
   static clip(value, limit = 240) {
@@ -27,13 +41,23 @@ class PeerText {
  * It uses an injected document/window so the page can pass the real ones.
  */
 export class PeerBridgeClient {
-  constructor(url, { doc, win, connectTimeoutMs = 10000, requestTimeoutMs = 15000 } = {}) {
+  constructor(url, { doc, win, approvedOrigin = null, connectTimeoutMs = 10000, requestTimeoutMs = 15000 } = {}) {
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw new Error("The peer bridge URL cannot be parsed.");
+    }
+    if (approvedOrigin && parsed.origin !== approvedOrigin) {
+      throw new Error(crossOriginBlockMessage(approvedOrigin, url));
+    }
     this.url = url;
     this.doc = doc;
     this.win = win;
     this.connectTimeoutMs = connectTimeoutMs;
     this.requestTimeoutMs = requestTimeoutMs;
-    this.origin = new URL(url).origin;
+    this.origin = parsed.origin;
+    this.approvedOrigin = approvedOrigin || parsed.origin;
     this.port = null;
     this.frame = null;
     this.pending = new Map();
@@ -201,10 +225,13 @@ export class PeerCall {
   static record(outcome, context = {}) {
     const input = outcome && typeof outcome === "object" ? outcome : {};
     const status = input.status === "verified" ? "verified" : input.status === "failed" ? "failed" : "not_tested";
-    const label = status === "verified" ? "Peer call · Verified" : status === "failed" ? "Peer call · Failed" : "Peer call · Not tested";
+    const action = typeof input.action === "string" && input.action.trim() ? input.action.trim() : null;
+    const label = status === "verified"
+      ? `Peer call · Verified${action ? ` (${PeerText.clip(action, 60)})` : ""}`
+      : status === "failed" ? "Peer call · Failed" : "Peer call · Not tested";
     const observation = PeerText.clip(
       input.observation || (status === "verified"
-        ? `${input.action || "A read-only action"} ran on the peer.`
+        ? `${action || "A read-only action"} ran on the peer.`
         : status === "failed"
           ? "The peer call did not complete."
           : "No read-only peer action was called in this browser."),
@@ -214,7 +241,7 @@ export class PeerCall {
       status,
       label,
       rule: "PC1",
-      action: typeof input.action === "string" && input.action.trim() ? input.action.trim() : null,
+      action,
       path: typeof input.path === "string" && input.path.trim()
         ? input.path.trim()
         : typeof context.bridgeUrl === "string" && context.bridgeUrl.trim()
@@ -246,6 +273,23 @@ export async function testPeerCall(options) {
   if (!bridgeUrl || !doc || !win) {
     return PeerCall.record({ status: "failed", observation: "No bridge URL or browser window is available for the peer call.", checked_at: new Date().toISOString() }, context);
   }
+  const fixedAction = typeof action === "string" && action.trim() ? action.trim() : null;
+  if (!targetOrigin) {
+    return PeerCall.record({
+      status: "failed",
+      action: fixedAction,
+      observation: "Peer call failed: No approved target origin was recorded for the peer bridge.",
+      checked_at: new Date().toISOString(),
+    }, context);
+  }
+  if (urlOrigin(bridgeUrl) !== targetOrigin) {
+    return PeerCall.record({
+      status: "failed",
+      action: fixedAction,
+      observation: `Peer call failed: ${crossOriginBlockMessage(targetOrigin, bridgeUrl)}`,
+      checked_at: new Date().toISOString(),
+    }, context);
+  }
   let client = null;
   const now = () => (win.performance && typeof win.performance.now === "function" ? win.performance.now() : Date.now());
   const started = now();
@@ -253,6 +297,7 @@ export async function testPeerCall(options) {
     client = new PeerBridgeClient(bridgeUrl, {
       doc,
       win,
+      approvedOrigin: targetOrigin,
       connectTimeoutMs: options.connectTimeoutMs,
       requestTimeoutMs: options.requestTimeoutMs,
     });
@@ -265,10 +310,9 @@ export async function testPeerCall(options) {
     if (reads.length === 0) {
       throw new Error("The peer shares no read-only action with this site (callerOrigins).");
     }
-    const wanted = typeof action === "string" ? action.trim() : "";
-    const chosen = wanted ? reads.find((entry) => entry.name === wanted) : reads[0];
+    const chosen = fixedAction ? reads.find((entry) => entry.name === fixedAction) : reads[0];
     if (!chosen) {
-      throw new Error(`The peer does not share a read-only action named "${PeerText.clip(wanted, 40)}". Shared reads: ${reads.map((entry) => entry.name).slice(0, 6).join(", ")}.`);
+      throw new Error(`The peer does not share a read-only action named "${PeerText.clip(fixedAction || "", 40)}". Shared reads: ${reads.map((entry) => entry.name).slice(0, 6).join(", ")}.`);
     }
     const requestId = `agentlens-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     const value = await client.request("execute", { name: chosen.name, args: {}, requestId, slyData: {} });
@@ -284,7 +328,7 @@ export async function testPeerCall(options) {
     const message = error && error.message ? error.message : String(error);
     return PeerCall.record({
       status: "failed",
-      action: typeof action === "string" && action.trim() ? action.trim() : null,
+      action: fixedAction,
       observation: `Peer call failed: ${PeerText.clip(message, 200)}`,
       checked_at: new Date().toISOString(),
     }, context);

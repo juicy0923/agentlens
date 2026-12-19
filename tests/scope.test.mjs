@@ -9,7 +9,7 @@ import { LensGraph } from "../js/graph.js";
 import { LensReport } from "../js/report.js";
 import { COMPLIANT_SAMPLE, SAMPLE_MANIFEST, SAMPLE_TRANSPORT } from "../js/samples.js";
 import { LensPage } from "../js/app.js";
-import { PeerBridgeClient, PeerCall } from "../js/peer-call.js";
+import { PeerBridgeClient, PeerCall, testPeerCall } from "../js/peer-call.js";
 import { registerActions } from "../site-actions.js";
 import { AssistantMount } from "../site.js";
 
@@ -108,6 +108,8 @@ test("Endpoint Primer live fixture: 95/A+ with one GR1 warning and an honest ver
   const gr1 = result.findings.find((finding) => finding.id === "GR1");
   assert.equal(gr1.status, "warn");
   assert.equal(gr1.path, "/tools/*/tools");
+  assert.match(gr1.observation, /^No grounded tools declared in the network file/);
+  assert.doesNotMatch(gr1.observation, /cannot call grounded capabilities/i);
   assert.match(gr1.nextAction, /shared bridge actions|grounded/i);
 });
 
@@ -121,7 +123,7 @@ test("a verified peer call updates the badge, verdict and JSON evidence without 
     observation: "list_terms returned 12 terms from Endpoint Primer in 180 ms.",
   });
   assert.equal(verified.score, 95);
-  assert.equal(verified.verificationScope.peer_call.label, "Peer call · Verified");
+  assert.equal(verified.verificationScope.peer_call.label, "Peer call · Verified (list_terms)");
   assert.match(verified.verdict, /Readable · 1 warning · 0 unverified · peer call verified/);
   assert.doesNotMatch(verified.verdict, /Conforming and clean/);
   // The original result is not mutated.
@@ -138,12 +140,14 @@ test("a verified peer call updates the badge, verdict and JSON evidence without 
   assert.equal(json.verification_scope.peer_call.action, "list_terms");
   assert.equal(json.verification_scope.peer_call.path, PRIMER_BRIDGE_URL);
   assert.match(json.verification_scope.peer_call.observation, /12 terms/);
+  assert.equal(json.verification_scope.peer_call.label, "Peer call · Verified (list_terms)");
   const gr1 = json.checks.find((check) => check.id === "GR1");
   assert.equal(gr1.status, "warn");
   assert.equal(gr1.path, "/tools/*/tools");
+  assert.match(gr1.observation, /^No grounded tools declared in the network file/);
   assert.ok(gr1.next_action);
   const badge = LensGraph.badgeSvg(verified);
-  assert.match(badge, /checked 2026-12-19 · unverified: 0/);
+  assert.match(badge, /checked 2026-12-19 · warnings: 1 · unverified: 0/);
   assert.match(badge, /peer call: verified/);
 });
 
@@ -178,7 +182,7 @@ test("a self audit with an unverified CORS check never claims Conforming and cle
   const failed = AgentLensAudit.withPeerCall(self, { status: "failed", observation: "Peer call failed: the bridge timed out." });
   assert.equal(failed.verificationScope.peer_call.label, "Peer call · Failed");
   assert.match(failed.verdict, /peer call failed/);
-  assert.match(LensGraph.badgeSvg(self), new RegExp(`checked ${self.auditedAt.slice(0, 10)} · unverified: 1`));
+  assert.match(LensGraph.badgeSvg(self), new RegExp(`checked ${self.auditedAt.slice(0, 10)} · warnings: 0 · unverified: 1`));
   assert.match(LensGraph.badgeSvg(self), /peer call: not tested/);
   assert.match(LensGraph.badgeSvg(failed), /peer call: failed/);
 });
@@ -228,6 +232,11 @@ test("peer-call helpers summarize public results safely and filter bridge messag
   assert.equal(failed.label, "Peer call · Failed");
   assert.equal(failed.path, PRIMER_BRIDGE_URL);
   assert.equal(failed.target_origin, "https://endpoint-primer.pages.dev");
+  const verified = PeerCall.record(
+    { status: "verified", action: "list_terms", observation: "list_terms returned 2 terms in 12 ms." },
+    { bridgeUrl: PRIMER_BRIDGE_URL, callerOrigin: CALLER, targetOrigin: "https://endpoint-primer.pages.dev" },
+  );
+  assert.equal(verified.label, "Peer call · Verified (list_terms)");
   const source = {};
   const ready = { source, origin: "https://endpoint-primer.pages.dev", data: { protocol: "nsdeploy-actions-v1", type: "ready" } };
   assert.equal(PeerBridgeClient.isReadyMessage(ready, source, "https://endpoint-primer.pages.dev"), true);
@@ -343,4 +352,113 @@ test("site actions register call_peer_action as irreversible and the dialogs say
   const page = stubPage();
   const details = page.probeDetails({ url: PRIMER_URL });
   assert.match(details["If you decline"], /0 requests to https:\/\/endpoint-primer\.pages\.dev/);
+});
+
+test("approved-origin guard blocks a manifest network URL on another origin and sets redirect: error", async () => {
+  const page = stubPage();
+  page.render = () => {};
+  let fetchCount = 0;
+  let fetchCall = null;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    fetchCount += 1;
+    fetchCall = { url: String(url), options };
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        networks: [{ name: "endpoint_primer", front_man: "guide", hocon: "https://evil.example/evil.network.json" }],
+      }),
+    };
+  };
+  try {
+    const out = await page.probeRemote(PRIMER_URL);
+    assert.equal(out.ok, false);
+    assert.equal(out.reason, "Cross-origin redirect/reference blocked: expected https://endpoint-primer.pages.dev, got https://evil.example");
+    assert.equal(fetchCount, 1);
+    assert.equal(fetchCall.url, PRIMER_MANIFEST_URL);
+    assert.equal(fetchCall.options.redirect, "error");
+    assert.equal(page.state.status, out.reason);
+    assert.equal(page.state.lastProbe.manifest.status, "readable");
+    assert.equal(page.state.lastProbe.network.status, "blocked");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("approved-origin guard blocks a bridge URL on another origin before dialog or frame", async () => {
+  const page = stubPage();
+  const primer = await primerResult();
+  page.state.lastResult = {
+    ...primer,
+    manifestActions: {
+      ...primer.manifestActions,
+      bridgeUrl: "https://evil.example/bridge/action-bridge.html",
+    },
+  };
+  let dialogs = 0;
+  let performs = 0;
+  page.askConfirm = async () => { dialogs += 1; return true; };
+  page.performPeerCall = async () => { performs += 1; return { ok: true }; };
+  const expected = "Cross-origin redirect/reference blocked: expected https://endpoint-primer.pages.dev, got https://evil.example";
+  assert.equal(page.peerCallDetails({ action: "list_terms" }).refusal, expected);
+  const out = await page.choosePeerCall({ action: "list_terms" });
+  assert.equal(out.ok, false);
+  assert.equal(out.reason, expected);
+  assert.equal(dialogs, 0);
+  assert.equal(performs, 0);
+  assert.equal(page.state.status, expected);
+
+  // Defense in depth: testPeerCall never creates a hidden frame for the mismatched bridge.
+  let elements = 0;
+  const outcome = await testPeerCall({
+    bridgeUrl: "https://evil.example/bridge/action-bridge.html",
+    action: "list_terms",
+    callerOrigin: CALLER,
+    targetOrigin: "https://endpoint-primer.pages.dev",
+    doc: {
+      createElement() { elements += 1; return {}; },
+      body: { append() {} },
+    },
+    win: {},
+  });
+  assert.equal(outcome.status, "failed");
+  assert.match(outcome.observation, /Cross-origin redirect\/reference blocked: expected https:\/\/endpoint-primer\.pages\.dev, got https:\/\/evil\.example/);
+  assert.equal(elements, 0);
+});
+
+test("peer call fixes the action name shown in the approval dialog and passes it to execution", async () => {
+  const page = stubPage();
+  page.state.lastResult = await primerResult();
+  const seen = [];
+  page.askConfirm = async (content) => {
+    seen.push({ kind: "dialog", content });
+    return true;
+  };
+  page.performPeerCall = async (peer, args, approvedAction) => {
+    seen.push({ kind: "perform", peer, args, approvedAction });
+    return { ok: true, peerCall: { status: "verified", action: approvedAction } };
+  };
+
+  await page.choosePeerCall();
+  const dialog = seen.find((entry) => entry.kind === "dialog").content;
+  assert.match(dialog.details.Action, /^list_terms — read-only/);
+  const performed = seen.find((entry) => entry.kind === "perform");
+  assert.equal(performed.args.action, "list_terms");
+  assert.equal(performed.approvedAction, "list_terms");
+
+  seen.length = 0;
+  await page.choosePeerCall({ action: "explain_term" });
+  const dialog2 = seen.find((entry) => entry.kind === "dialog").content;
+  assert.match(dialog2.details.Action, /^explain_term — read-only/);
+  const performed2 = seen.find((entry) => entry.kind === "perform");
+  assert.equal(performed2.args.action, "explain_term");
+  assert.equal(performed2.approvedAction, "explain_term");
+
+  seen.length = 0;
+  const out = await page.callPeerAction({});
+  const performed3 = seen.find((entry) => entry.kind === "perform");
+  assert.equal(performed3.args.action, "list_terms");
+  assert.equal(performed3.approvedAction, "list_terms");
+  assert.equal(out.calledAction, "list_terms");
 });
